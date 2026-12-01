@@ -492,6 +492,9 @@ impl GameState {
                         }
 
                         if !chankan_ronners.is_empty() {
+                            // Log the ankan before the window so that the
+                            // log keeps it even when someone rons it.
+                            self._log_kan_declaration(pid, act);
                             self.pending_kan = Some((pid, act.clone()));
                             self.phase = Phase::WaitResponse;
                             self.active_players = chankan_ronners;
@@ -1183,7 +1186,9 @@ impl GameState {
                 self.active_players.clear();
 
                 if let Some((pk_pid, pk_act)) = self.pending_kan.take() {
-                    self._resolve_kan(pk_pid, pk_act);
+                    // A pending ankan was logged when it was declared.
+                    let log_declaration = pk_act.action_type != ActionType::Ankan;
+                    self._resolve_kan_impl(pk_pid, pk_act, log_declaration);
                 } else {
                     self._accept_riichi();
                     if self.check_abortive_draw() {
@@ -1309,7 +1314,50 @@ impl GameState {
         }
     }
 
+    /// Log the mjai event that declares an ankan or daiminkan.
+    /// Kakan is logged in step(), before its chankan window.
+    fn _log_kan_declaration(&mut self, pid: u8, action: &Action) {
+        if !self.skip_mjai_logging {
+            let m_type = match action.action_type {
+                ActionType::Ankan => Some("ankan"),
+                ActionType::Daiminkan => Some("daiminkan"),
+                ActionType::Kakan => None, // Logged in step()
+                _ => None,
+            };
+            if let Some(s) = m_type {
+                let mut ev = serde_json::Map::new();
+                ev.insert("type".to_string(), Value::String(s.to_string()));
+                ev.insert("actor".to_string(), Value::Number(pid.into()));
+                if action.action_type == ActionType::Ankan {
+                    let tile = action.tile.unwrap_or_else(|| action.consume_tiles[0]);
+                    ev.insert("pai".to_string(), Value::String(tid_to_mjai(tile)));
+                } else if action.action_type == ActionType::Daiminkan
+                    && let Some((target, tile)) = self.last_discard
+                {
+                    ev.insert("target".to_string(), Value::Number(target.into()));
+                    ev.insert("pai".to_string(), Value::String(tid_to_mjai(tile)));
+                }
+                let cons_strs: Vec<String> = action
+                    .consume_tiles
+                    .iter()
+                    .map(|&t| tid_to_mjai(t))
+                    .collect();
+                ev.insert(
+                    "consumed".to_string(),
+                    serde_json::to_value(cons_strs).expect("valid JSON"),
+                );
+                self._push_mjai_event(Value::Object(ev));
+            }
+        }
+    }
+
     pub fn _resolve_kan(&mut self, pid: u8, action: Action) {
+        self._resolve_kan_impl(pid, action, true);
+    }
+
+    /// `log_declaration` is false when the declaration was already logged
+    /// before a response window (ankan that could be ronned).
+    fn _resolve_kan_impl(&mut self, pid: u8, action: Action, log_declaration: bool) {
         let p_idx = pid as usize;
         if action.action_type == ActionType::Kakan {
             // Hand and melds were already updated in step() to keep observations in sync
@@ -1383,37 +1431,8 @@ impl GameState {
             self.wall.rinshan_draw_count += 1;
             self.is_rinshan_flag = true;
 
-            if !self.skip_mjai_logging {
-                let m_type = match action.action_type {
-                    ActionType::Ankan => Some("ankan"),
-                    ActionType::Daiminkan => Some("daiminkan"),
-                    ActionType::Kakan => None, // Logged in step()
-                    _ => None,
-                };
-                if let Some(s) = m_type {
-                    let mut ev = serde_json::Map::new();
-                    ev.insert("type".to_string(), Value::String(s.to_string()));
-                    ev.insert("actor".to_string(), Value::Number(pid.into()));
-                    if action.action_type == ActionType::Ankan {
-                        let tile = action.tile.unwrap_or_else(|| action.consume_tiles[0]);
-                        ev.insert("pai".to_string(), Value::String(tid_to_mjai(tile)));
-                    } else if action.action_type == ActionType::Daiminkan
-                        && let Some((target, tile)) = self.last_discard
-                    {
-                        ev.insert("target".to_string(), Value::Number(target.into()));
-                        ev.insert("pai".to_string(), Value::String(tid_to_mjai(tile)));
-                    }
-                    let cons_strs: Vec<String> = action
-                        .consume_tiles
-                        .iter()
-                        .map(|&t| tid_to_mjai(t))
-                        .collect();
-                    ev.insert(
-                        "consumed".to_string(),
-                        serde_json::to_value(cons_strs).expect("valid JSON"),
-                    );
-                    self._push_mjai_event(Value::Object(ev));
-                }
+            if log_declaration {
+                self._log_kan_declaration(pid, &action);
             }
 
             // Reveal any pending doras from previous kans

@@ -106,6 +106,9 @@ pub struct KyokuStepIterator {
     /// Queued (pid, observation) pairs for players who implicitly passed
     /// on a claim opportunity (pon/chi/ron) that existed in the log.
     pending_pass_obs: Vec<(u8, crate::observation::Observation)>,
+    /// Observation of the player who rons an ankan, taken before the ankan
+    /// is applied, as in live play.
+    pending_ron_obs: Option<(u8, crate::observation::Observation)>,
 }
 
 #[cfg(feature = "python")]
@@ -120,6 +123,9 @@ pub struct KyokuStepIterator3P {
     /// Queued (pid, observation) pairs for players who implicitly passed
     /// on a claim opportunity (pon/ron) that existed in the log.
     pending_pass_obs: Vec<(u8, crate::observation_3p::Observation3P)>,
+    /// Observation of the player who rons an ankan, taken before the ankan
+    /// is applied, as in live play.
+    pending_ron_obs: Option<(u8, crate::observation_3p::Observation3P)>,
 }
 
 #[cfg(feature = "python")]
@@ -205,18 +211,23 @@ impl KyokuStepIterator {
     ///
     /// `next_idx` is the index of the first log action after the declaration.
     /// Kakan and kita are applied before the window opens; ankan is not, so
-    /// for ankan this must be called before the declaration is applied.
+    /// for ankan this must be called before the declaration is applied, with
+    /// `keep_winner_obs` set so that the winner's observation is taken from
+    /// the same state.
     fn _collect_kan_pass_observations(
         &mut self,
         declarer: u8,
         tile: u8,
         ronners: &[u8],
         next_idx: usize,
+        keep_winner_obs: bool,
     ) {
         let claimers = self._peek_next_kan_ronners(declarer, next_idx);
 
         for &i in ronners {
-            if claimers.contains(&i) {
+            // Replay emits a RON step only for the first winner.
+            let is_winner = claimers.contains(&i);
+            if is_winner && !(keep_winner_obs && claimers.first() == Some(&i)) {
                 continue;
             }
 
@@ -241,6 +252,10 @@ impl KyokuStepIterator {
             self.state.current_claims = orig_claims;
             self.state.last_discard = orig_last_discard;
 
+            if is_winner {
+                self.pending_ron_obs = Some((i, obs));
+                continue;
+            }
             self.pending_pass_obs.push((i, obs));
 
             let iu = i as usize;
@@ -556,7 +571,7 @@ impl KyokuStepIterator {
                     if is_ankan && let Some(ron_tile) = env_action.tile {
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
                         let next_idx = slf.idx + 1;
-                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx);
+                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx, true);
                     }
 
                     slf.state.apply_log_action(action);
@@ -566,7 +581,9 @@ impl KyokuStepIterator {
                         slf._apply_following_doras();
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, false);
                         let next_idx = slf.idx;
-                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx);
+                        slf._collect_kan_pass_observations(
+                            pid, ron_tile, &ronners, next_idx, false,
+                        );
                     }
 
                     if let Some(target) = slf.filter_seat {
@@ -605,11 +622,14 @@ impl KyokuStepIterator {
                     };
                     let env_action = EnvAction::new(atype, tile, Vec::new(), None);
 
-                    let obs = slf.state.get_observation_for_replay(
-                        pid,
-                        &env_action,
-                        &format!("{:?}", action),
-                    )?;
+                    let obs = match slf.pending_ron_obs.take() {
+                        Some((seat, obs)) if seat == pid => obs,
+                        _ => slf.state.get_observation_for_replay(
+                            pid,
+                            &env_action,
+                            &format!("{:?}", action),
+                        )?,
+                    };
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
@@ -724,18 +744,23 @@ impl KyokuStepIterator3P {
     ///
     /// `next_idx` is the index of the first log action after the declaration.
     /// Kakan and kita are applied before the window opens; ankan is not, so
-    /// for ankan this must be called before the declaration is applied.
+    /// for ankan this must be called before the declaration is applied, with
+    /// `keep_winner_obs` set so that the winner's observation is taken from
+    /// the same state.
     fn _collect_kan_pass_observations(
         &mut self,
         declarer: u8,
         tile: u8,
         ronners: &[u8],
         next_idx: usize,
+        keep_winner_obs: bool,
     ) {
         let claimers = self._peek_next_kan_ronners(declarer, next_idx);
 
         for &i in ronners {
-            if claimers.contains(&i) {
+            // Replay emits a RON step only for the first winner.
+            let is_winner = claimers.contains(&i);
+            if is_winner && !(keep_winner_obs && claimers.first() == Some(&i)) {
                 continue;
             }
 
@@ -760,6 +785,10 @@ impl KyokuStepIterator3P {
             self.state.current_claims = orig_claims;
             self.state.last_discard = orig_last_discard;
 
+            if is_winner {
+                self.pending_ron_obs = Some((i, obs));
+                continue;
+            }
             self.pending_pass_obs.push((i, obs));
 
             let iu = i as usize;
@@ -929,7 +958,9 @@ impl KyokuStepIterator3P {
                         slf._apply_following_doras();
                         let (ronners, shape_only) = slf.state._kita_ron_candidates(pid, kita_tile);
                         let next_idx = slf.idx;
-                        slf._collect_kan_pass_observations(pid, kita_tile, &ronners, next_idx);
+                        slf._collect_kan_pass_observations(
+                            pid, kita_tile, &ronners, next_idx, false,
+                        );
                         // A completed shape without a yaku still causes
                         // temporary furiten, as in live play.
                         for &i in &shape_only {
@@ -1139,7 +1170,7 @@ impl KyokuStepIterator3P {
                     if is_ankan && let Some(ron_tile) = env_action.tile {
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
                         let next_idx = slf.idx + 1;
-                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx);
+                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx, true);
                     }
 
                     slf.state.apply_log_action(action);
@@ -1149,7 +1180,9 @@ impl KyokuStepIterator3P {
                         slf._apply_following_doras();
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, false);
                         let next_idx = slf.idx;
-                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx);
+                        slf._collect_kan_pass_observations(
+                            pid, ron_tile, &ronners, next_idx, false,
+                        );
                     }
 
                     let env_action_3p = Action3P::from_action(env_action);
@@ -1191,11 +1224,14 @@ impl KyokuStepIterator3P {
                     };
                     let env_action = EnvAction::new(atype, tile, Vec::new(), None);
 
-                    let obs = slf.state.get_observation_for_replay(
-                        pid,
-                        &env_action,
-                        &format!("{:?}", action),
-                    )?;
+                    let obs = match slf.pending_ron_obs.take() {
+                        Some((seat, obs)) if seat == pid => obs,
+                        _ => slf.state.get_observation_for_replay(
+                            pid,
+                            &env_action,
+                            &format!("{:?}", action),
+                        )?,
+                    };
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
@@ -1419,6 +1455,7 @@ impl LogKyoku {
                 filter_seat: seat,
                 skip_single_action,
                 pending_pass_obs: Vec::new(),
+                pending_ron_obs: None,
             };
             Ok(Py::new(py, iter)?.into_any())
         } else {
@@ -1506,6 +1543,7 @@ impl LogKyoku {
                 pending_action: None,
                 filter_seat: seat,
                 pending_pass_obs: Vec::new(),
+                pending_ron_obs: None,
                 skip_single_action,
             };
             Ok(Py::new(py, iter)?.into_any())

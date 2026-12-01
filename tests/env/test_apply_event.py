@@ -1194,3 +1194,46 @@ class TestReplayMatchesLivePlay:
         )
         assert [e["type"] for e in log][-3] == "hora"
         assert _replay_decisions(log, "mjsoul") == live
+
+    def test_ankan_kokushi_ron_with_another_pass_matches_live_play(self):
+        kokushi = ["1m", "9m", "1p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z"]
+        hands = [
+            ["9p", "9p", "9p", "2m", "3m", "4m", "6m", "7m", "8m", "2s", "3s", "4s", "6s"],
+            ["2m", "3m", "4m", "6m", "7m", "8m", "2s", "3s", "4s", "6s", "7s", "8s", "2p"],
+            # P2 and P3: kokushi tenpai on 9p
+            kokushi + ["1m"],
+            kokushi + ["9m"],
+        ]
+        # P0 draws the last 9p and declares ankan. P2 declines, P3 rons.
+        wall = _build_wall(hands, ["9p"], dead_wall=["5p", "5p", "6p", "6p"], indicator="5s")
+        env = RiichiEnv("4p-red-single", rule=GameRule.default_mjsoul(), seed=42)
+        policy = _scripted_policy(caller=0, call_types={ActionType.ANKAN}, ronner=3, ron_on_offer=1)
+        live, log = _play_live(env, wall, policy)
+
+        # The ankan is logged even though it never resolves.
+        assert [e["type"] for e in log][2:] == ["tsumo", "ankan", "hora", "end_kyoku", "end_game"]
+        window = (frozenset({ActionType.RON, ActionType.PASS}), (0, 0, 0, 0), 1)
+        assert live[2] == [(ActionType.PASS, *window)]
+        assert live[3] == [(ActionType.RON, *window)]
+        assert _replay_decisions(log, "mjsoul") == live
+
+    def test_ankan_kokushi_ron_with_another_pass_matches_live_play_3p(self):
+        kokushi = ["1m", "9m", "1p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z"]
+        hands = [
+            ["9p", "9p", "9p", "2s", "3s", "4s", "6s", "7s", "8s", "2p", "3p", "4p", "6p"],
+            # P1 and P2: kokushi tenpai on 9p
+            kokushi + ["1m"],
+            kokushi + ["9m"],
+        ]
+        # P0 draws the last 9p and declares ankan. P1 declines, P2 rons.
+        dead_wall = ["5p", "5p", "5p", "6p", "6p", "6p", "7p", "7p"]
+        wall = _build_wall(hands, ["9p"], dead_wall=dead_wall, indicator="5s")
+        env = RiichiEnv("3p-red-single", rule=GameRule.default_mjsoul(), seed=42)
+        policy = _scripted_policy(caller=0, call_types={ActionType.ANKAN}, ronner=2, ron_on_offer=1)
+        live, log = _play_live(env, wall, policy)
+
+        assert [e["type"] for e in log][2:] == ["tsumo", "ankan", "hora", "end_kyoku", "end_game"]
+        window = (frozenset({ActionType.RON, ActionType.PASS}), (0, 0, 0), 1)
+        assert live[1] == [(ActionType.PASS, *window)]
+        assert live[2] == [(ActionType.RON, *window)]
+        assert _replay_decisions(log, "mjsoul") == live
