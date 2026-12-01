@@ -16,6 +16,7 @@ import tempfile
 import pytest
 
 from riichienv import ActionType, GameRule, MjaiReplay, MjSoulReplay, RiichiEnv
+from riichienv import _riichienv as core
 from riichienv.convert import tid_to_mpsz
 
 # ---------------------------------------------------------------------------
@@ -650,8 +651,7 @@ def _assert_ron_window(window, candidates, winners):
     passes = [(s, ron) for s, a, ron in window if a == ActionType.PASS]
     rons = [s for s, a, _ in window if a == ActionType.RON]
     assert sorted(passes) == [(s, True) for s in candidates if s not in winners]
-    # Replay emits a RON step only for the first winner of a multiple ron.
-    assert rons == [winners[0]]
+    assert rons == list(winners)
     assert len(window) == len(passes) + len(rons)
 
 
@@ -1008,13 +1008,9 @@ def _build_wall(hands: list[list[str]], draws: list[str], dead_wall: list[str], 
 
 
 def _decision(obs, action) -> tuple:
-    """What a decision looked like: action, legal action types, meld counts, dora count.
-
-    The dora count is only recorded for responses to another player's tile.
-    """
+    """What a decision looked like: action, legal action types, meld counts, dora count."""
     legal = frozenset(a.action_type for a in obs.legal_actions())
-    n_dora = len(obs.dora_indicators) if ActionType.PASS in legal else None
-    return (action.action_type, legal, tuple(len(m) for m in obs.melds), n_dora)
+    return (action.action_type, legal, tuple(len(m) for m in obs.melds), len(obs.dora_indicators))
 
 
 def _response_history(obs, action) -> tuple:
@@ -1022,6 +1018,23 @@ def _response_history(obs, action) -> tuple:
     if not any(a.action_type == ActionType.PASS for a in obs.legal_actions()):
         return (action.action_type, None)
     return (action.action_type, obs.encode_seq_progression())
+
+
+def _offered_claims(obs, action) -> tuple | None:
+    """Compare the called tile and the tiles from hand, preserving red fives."""
+    legal = obs.legal_actions()
+    if not any(a.action_type == ActionType.PASS for a in legal):
+        return None
+
+    def key(a):
+        return (
+            int(a.action_type),
+            a.encode(),
+            tid_to_mpsz(a.tile) if a.tile is not None else None,
+            tuple(map(tid_to_mpsz, a.consume_tiles)),
+        )
+
+    return key(action), {key(a) for a in legal}
 
 
 def _play_live(env, wall, policy, key=_decision) -> tuple[list[list[tuple]], list[dict]]:
@@ -1053,24 +1066,26 @@ def _replay_decisions(log: list[dict], rule: str, key=_decision) -> list[list[tu
     return decisions
 
 
-def _scripted_policy(caller: int, call_types: set, ronner: int, ron_on_offer: int):
-    """`caller` makes every call in `call_types`; `ronner` wins on its Nth ron offer.
+def _scripted_policy(caller: int, call_types: set, ronner: int | tuple, ron_on_offer: int):
+    """`caller` makes every call in `call_types`; each `ronner` wins on its Nth ron offer.
 
     Everyone else passes and discards the drawn tile (or the highest tile).
     """
-    offers = {"n": 0}
+    ronners = ronner if isinstance(ronner, tuple) else (ronner,)
+    offers = dict.fromkeys(ronners, 0)
 
     def pick(legal, action_type):
         return next(a for a in legal if a.action_type == action_type)
 
     def policy(env, pid, legal):
         types = {a.action_type for a in legal}
-        if ActionType.RON in types and pid == ronner:
-            offers["n"] += 1
-            if offers["n"] == ron_on_offer:
+        if ActionType.RON in types and pid in ronners:
+            offers[pid] += 1
+            if offers[pid] == ron_on_offer:
                 return pick(legal, ActionType.RON)
         if pid == caller:
-            for t in (ActionType.PON, ActionType.DAIMINKAN, ActionType.ANKAN, ActionType.KAKAN, ActionType.KITA):
+            calls = (ActionType.CHI, ActionType.PON, ActionType.DAIMINKAN, ActionType.ANKAN, ActionType.KAKAN)
+            for t in (*calls, ActionType.KITA):
                 if t in call_types and t in types:
                     return pick(legal, t)
         if ActionType.PASS in types:
@@ -1282,6 +1297,122 @@ class TestReplayMatchesLivePlay:
         assert live[2] == [(ActionType.RON, *window)]
         assert _replay_decisions(log, "mjsoul") == live
 
+    def test_double_ron_on_discard_matches_live_play(self):
+        hands = [
+            ["1m", "9m", "1s", "9s", "1p", "9p", "1z", "2z", "3z", "4z", "5z", "6z", "7z"],
+            # P1 (kanchan 5p, can also chi it) and P2 (5p/8p) both wait on 5p with tanyao.
+            ["2m", "3m", "4m", "3s", "4s", "5s", "6s", "7s", "8s", "4p", "6p", "2p", "2p"],
+            ["2m", "3m", "4m", "6m", "7m", "8m", "3s", "4s", "5s", "6p", "7p", "8s", "8s"],
+            ["1m", "2m", "4m", "5m", "7m", "8m", "1p", "2p", "9p", "9s", "9s", "2z", "3z"],
+        ]
+        wall = _build_wall(hands, ["5p"], dead_wall=["7z", "7z", "7z", "4z"], indicator="9m")
+        env = RiichiEnv("4p-red-single", rule=GameRule.default_mjsoul(), seed=42)
+        policy = _scripted_policy(caller=-1, call_types=set(), ronner=(1, 2), ron_on_offer=1)
+        live, log = _play_live(env, wall, policy)
+
+        assert [a for a, *_ in live[1]] == [ActionType.RON]
+        assert [a for a, *_ in live[2]] == [ActionType.RON]
+        assert ActionType.CHI in live[1][0][1]
+        assert _replay_decisions(log, "mjsoul") == live
+
+    @pytest.mark.parametrize(
+        ("call", "offered"),
+        [
+            (ActionType.DAIMINKAN, {ActionType.PON, ActionType.DAIMINKAN}),
+            (ActionType.PON, {ActionType.PON, ActionType.DAIMINKAN}),
+        ],
+        ids=["daiminkan", "pon"],
+    )
+    @pytest.mark.parametrize("mode", ["4p-red-single", "3p-red-single"])
+    def test_call_observation_offers_the_other_calls_like_live_play(self, mode, call, offered):
+        hands = [
+            ["1p", "9p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z", "2p", "8p"],
+            ["9m", "9m", "9m", "2s", "3s", "4s", "6s", "7s", "8s", "3p", "4p", "6p", "7p"],
+            ["2s", "3s", "4s", "6s", "7s", "8s", "2p", "3p", "4p", "6p", "7p", "8p", "1z"],
+            ["1m", "2m", "4m", "5m", "7m", "8m", "1p", "2p", "9p", "9s", "9s", "2z", "3z"],
+        ]
+        three = mode.startswith("3p")
+        hands = hands[:3] if three else hands
+        dead_wall = ["5p", "5p", "5p", "6z", "6z", "6z", "7z", "7z"] if three else ["7z", "7z", "7z", "4z"]
+        # P0 discards the 9m it draws; P1 holds the other three.
+        wall = _build_wall(hands, ["9m"], dead_wall=dead_wall, indicator="5s")
+        env = RiichiEnv(mode, rule=GameRule.default_mjsoul(), seed=42)
+        policy = _scripted_policy(caller=1, call_types={call}, ronner=-1, ron_on_offer=0)
+        live, log = _play_live(env, wall, policy, key=_offered_claims)
+
+        taken, claims = next(d for d in live[1] if d)
+        assert taken[0] == int(call)
+        assert {c[0] for c in claims} == {int(a) for a in offered | {ActionType.PASS}}
+        assert _replay_decisions(log, "mjsoul", key=_offered_claims) == live
+
+    def test_chi_observation_offers_the_other_chi_shapes_like_live_play(self):
+        hands = [
+            ["1p", "9p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z", "2p", "8p"],
+            # P1 can chi 5m with 3m4m, 4m6m or 6m7m.
+            ["3m", "4m", "6m", "7m", "2s", "3s", "4s", "6s", "7s", "8s", "3p", "4p", "9p"],
+            ["2s", "3s", "4s", "6s", "7s", "8s", "2p", "3p", "4p", "6p", "7p", "8p", "1z"],
+            ["1m", "2m", "8m", "8m", "9m", "9m", "1p", "2p", "9p", "9s", "9s", "2z", "3z"],
+        ]
+        wall = _build_wall(hands, ["5m"], dead_wall=["7z", "7z", "7z", "4z"], indicator="5s")
+        env = RiichiEnv("4p-red-single", rule=GameRule.default_mjsoul(), seed=42)
+        policy = _scripted_policy(caller=1, call_types={ActionType.CHI}, ronner=-1, ron_on_offer=0)
+        live, log = _play_live(env, wall, policy, key=_offered_claims)
+
+        taken, claims = next(d for d in live[1] if d)
+        assert taken[0] == int(ActionType.CHI)
+        assert {c[1] for c in claims if c[0] == int(ActionType.CHI)} == {38, 39, 40}
+        assert _replay_decisions(log, "mjsoul", key=_offered_claims) == live
+
+    @pytest.mark.parametrize(
+        ("tiles", "froms", "code"),
+        [
+            (["5m", "6m", "7m"], [0, 1, 1], 38),
+            (["4m", "5m", "6m"], [1, 0, 1], 39),
+            (["3m", "4m", "5m"], [1, 1, 0], 40),
+        ],
+    )
+    def test_mjsoul_chi_uses_the_tile_from_the_discarder(self, tiles, froms, code):
+        new_round = {
+            "scores": [25000] * 4,
+            "doras": ["5s"],
+            "chang": 0,
+            "ju": 0,
+            "liqibang": 0,
+            "tiles0": [*_4P_TEHAIS[0], "5m"],
+            "tiles1": ["3m", "4m", "6m", "7m", *_4P_TEHAIS[1][4:]],
+            "tiles2": _4P_TEHAIS[2],
+            "tiles3": _4P_TEHAIS[3],
+        }
+        actions = [
+            {"name": "NewRound", "data": new_round},
+            {"name": "DiscardTile", "data": {"seat": 0, "tile": "5m"}},
+            {"name": "ChiPengGang", "data": {"seat": 1, "type": 0, "tiles": tiles, "froms": froms}},
+        ]
+        (kyoku,) = MjSoulReplay.from_dict({"data": [actions]}).take_kyokus()
+        ((obs, action),) = kyoku.steps(seat=1, skip_single_action=False)
+        consumed = [t for t, seat in zip(tiles, froms, strict=True) if seat == 1]
+        selected = obs.select_action_from_mjai({"type": "chi", "pai": "5m", "consumed": consumed})
+        assert selected.to_dict() == action.to_dict()
+        assert action.encode() == code
+        assert sorted(a.encode() for a in obs.legal_actions() if a.action_type == ActionType.CHI) == [38, 39, 40]
+
+    @pytest.mark.parametrize("five", ["0p", "5p"])
+    def test_mjsoul_pon_uses_the_logged_red_five_choice_3p(self, five):
+        new_round = _mjsoul_kita_kyoku([], [])["data"][0][0]
+        new_round["data"]["tiles0"] = [*_3P_TEHAIS[2], "5p"]
+        new_round["data"]["tiles1"][:3] = ["0p", "5p", "5p"]
+        actions = [
+            new_round,
+            {"name": "DiscardTile", "data": {"seat": 0, "tile": "5p"}},
+            {"name": "ChiPengGang", "data": {"seat": 1, "type": 1, "tiles": [five, "5p", "5p"], "froms": [1, 1, 0]}},
+        ]
+        (kyoku,) = MjSoulReplay.from_dict({"data": [actions]}).take_kyokus()
+        ((obs, action),) = kyoku.steps(seat=1, skip_single_action=False)
+        consumed = ["5pr" if five == "0p" else "5p", "5p"]
+        selected = obs.select_action_from_mjai({"type": "pon", "pai": "5p", "consumed": consumed})
+        assert selected.to_dict() == action.to_dict()
+        assert action.encode() == 28
+
 
 def _mjsoul_kita_kyoku(kita_doras: list[str], draw_doras: list[str]) -> dict:
     """3p MjSoul-format kyoku: P0 declares kita, P1 (kokushi, waiting on 4z) declines the ron."""
@@ -1401,6 +1532,65 @@ class TestMjSoulReplayDoras:
         kakan = steps.index((1, ActionType.KAKAN, 1))
         assert steps[kakan + 1] == (2, ActionType.PASS, 2)
 
+    @pytest.mark.parametrize("after", [False, True], ids=["before-discard", "after-discard"])
+    def test_discard_reveals_a_repeated_indicator_once(self, after):
+        paifu = _mjsoul_kakan_after_daiminkan_kyoku()
+        actions = paifu["data"][0]
+        actions[-1]["data"]["doras"] = ["9m", "1s", "1s"]
+        actions.insert(len(actions) - 1 + after, {"name": "Dora", "data": {"dora_marker": "1s"}})
+        (kyoku,) = MjSoulReplay.from_dict(paifu).take_kyokus()
+        discard, response = list(kyoku.steps(seat=None, skip_single_action=False))[-2:]
+        assert discard[2].action_type == ActionType.DISCARD
+        assert list(map(tid_to_mpsz, discard[1].dora_indicators)) == ["9m", "1s"]
+        assert response[2].action_type == ActionType.PASS
+        assert list(map(tid_to_mpsz, response[1].dora_indicators)) == ["9m", "1s", "1s"]
+        assert any(e["name"] == "Dora" for e in kyoku.events())
+
+    def test_mixed_dora_on_a_riichi_discard_3p(self):
+        paifu = _mjsoul_kita_kyoku(kita_doras=[], draw_doras=[])
+        actions = paifu["data"][0]
+        actions[0]["data"]["tiles0"] = [
+            "1p",
+            "2p",
+            "3p",
+            "4p",
+            "5p",
+            "6p",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7z",
+            "4z",
+        ]
+        actions[-1]["data"].update(is_liqi=True, doras=["1p", "3p"])
+        actions.insert(-1, {"name": "Dora", "data": {"dora_marker": "3p"}})
+        actions.extend(
+            [
+                {"name": "DealTile", "data": {"seat": 1, "tile": "8s"}},
+                {"name": "DiscardTile", "data": {"seat": 1, "tile": "8s"}},
+            ]
+        )
+        steps = self._dora_counts(paifu)
+        riichi = steps.index((0, ActionType.RIICHI, 1))
+        assert steps[riichi + 1] == (0, ActionType.DISCARD, 1)
+        assert (1, ActionType.DISCARD, 2) in steps[riichi + 2 :]
+
+    @pytest.mark.parametrize("declaration", ["kakan", "kita"])
+    def test_declaration_reveals_each_indicator_once(self, declaration):
+        if declaration == "kita":
+            paifu = _mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[])
+            index, marker = 1, "3p"
+        else:
+            paifu = _mjsoul_kakan_after_daiminkan_kyoku()
+            index, marker = -3, "1s"
+        expected = self._dora_counts(paifu)
+        actions = paifu["data"][0]
+        actions.insert(index + 1, {"name": "Dora", "data": {"dora_marker": marker}})
+        assert self._dora_counts(paifu) == expected
+
     def test_truncated_kita_after_dora_has_no_pass_3p(self):
         actions = _mjsoul_kita_kyoku(kita_doras=[], draw_doras=[])["data"][0][:2]
         actions.append({"name": "Dora", "data": {"dora_marker": "3p"}})
@@ -1408,6 +1598,7 @@ class TestMjSoulReplayDoras:
 
     def test_doras_on_kita_reach_the_win_calculation_3p(self):
         actions = _mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[])["data"][0][:2]
+        actions.append({"name": "Dora", "data": {"dora_marker": "3p"}})
         actions.append(_mjsoul_kokushi_ron(1, "4z", actions[0]["data"]["tiles1"]))
         (kyoku,) = MjSoulReplay.from_dict({"data": [actions]}).take_kyokus()
         (ctx,) = kyoku.take_win_result_contexts()
@@ -1439,6 +1630,21 @@ class TestMjSoulReplayDoras:
         (ctx,) = kyoku.take_win_result_contexts()
         assert ctx.dora_indicators == list(kyoku.doras)
         assert ctx.conditions.chankan
+        assert ctx.conditions.num_players == 4
+        calc = ctx.create_calculator()
+        assert isinstance(calc, core.HandEvaluator)
+        assert ctx.calculate(calc).yaku == ctx.actual.yaku
+
+    def test_normal_draw_with_a_dora_list_is_not_rinshan(self):
+        actions = _mjsoul_kita_kyoku(kita_doras=[], draw_doras=[])["data"][0]
+        actions.append({"name": "DealTile", "data": {"seat": 1, "tile": "4z", "doras": ["1p"], "left_tile_count": 0}})
+        win = _mjsoul_kokushi_ron(1, "4z", actions[0]["data"]["tiles1"])
+        win["data"]["hules"][0]["zimo"] = True
+        actions.append(win)
+        (kyoku,) = MjSoulReplay.from_dict({"data": [actions]}).take_kyokus()
+        (ctx,) = kyoku.take_win_result_contexts()
+        assert not ctx.conditions.rinshan
+        assert ctx.conditions.haitei
 
     def test_doras_on_kita_survive_events_round_trip_3p(self):
         paifu = _mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[])
@@ -1454,3 +1660,73 @@ class TestMjSoulReplayDoras:
         steps = self._dora_counts(exported)
         assert steps == self._dora_counts(paifu)
         assert (1, ActionType.PASS, 2) in steps
+
+    @pytest.mark.parametrize("log_format", ["mjsoul", "mjai"])
+    def test_kita_replacement_win_3p(self, tmp_path, log_format):
+        new_round = {
+            "scores": [35000, 35000, 35000],
+            "doras": ["1z"],
+            "tiles0": ["1m", "9m", "1p", "2p", "3p", "4p", "5p", "6p", "7p", "9p", "1s", "2s", "9s", "5s"],
+            # P1 waits on 5s/8s with tanyao and pinfu.
+            "tiles1": ["2p", "3p", "4p", "5p", "6p", "7p", "3s", "4s", "5s", "6s", "7s", "8p", "8p"],
+            "tiles2": ["1p", "1p", "9p", "9p", "1s", "1s", "9s", "9s", "5z", "5z", "6z", "6z", "7z"],
+            "tiles3": [],
+            "chang": 0,
+            "ju": 0,
+            "ben": 0,
+            "liqibang": 0,
+            "left_tile_count": 54,
+        }
+        hule = {
+            "seat": 1,
+            "hu_tile": "5s",
+            "zimo": True,
+            "hand": new_round["tiles1"],
+            "count": 5,
+            "fu": 20,
+            "fans": [{"id": yaku, "val": 1} for yaku in (1, 4, 12, 14, 34)],
+            "yiman": False,
+            "point_rong": 0,
+            "point_zimo_qin": 4000,
+            "point_zimo_xian": 2000,
+        }
+        actions = [
+            {"name": "NewRound", "data": new_round},
+            {"name": "DiscardTile", "data": {"seat": 0, "tile": "1m"}},
+            {"name": "DealTile", "data": {"seat": 1, "tile": "4z"}},
+            {"name": "BaBei", "data": {"seat": 1, "moqie": True}},
+            {"name": "DealTile", "data": {"seat": 1, "tile": "5s"}},
+            {"name": "Hule", "data": {"hules": [hule]}},
+        ]
+        if log_format == "mjsoul":
+            game = MjSoulReplay.from_dict({"data": [actions]})
+            assert game.verify() == (1, 0)
+        else:
+            hands = [new_round["tiles0"][:-1], new_round["tiles1"], new_round["tiles2"]]
+            events = [
+                _start_kyoku_event_3p(hands) | {"dora_marker": "E"},
+                {"type": "tsumo", "actor": 0, "pai": "5s"},
+                {"type": "dahai", "actor": 0, "pai": "1m", "tsumogiri": False},
+                {"type": "tsumo", "actor": 1, "pai": "N"},
+                {"type": "kita", "actor": 1},
+                {"type": "tsumo", "actor": 1, "pai": "5s"},
+                {"type": "hora", "actor": 1, "target": 1, "pai": "5s"},
+                {"type": "end_kyoku"},
+            ]
+            path = tmp_path / "kita.jsonl"
+            path.write_text("\n".join(map(json.dumps, events)))
+            game = MjaiReplay.from_jsonl(str(path), rule="mjsoul")
+
+        (kyoku,) = game.take_kyokus()
+        (ctx,) = kyoku.take_win_result_contexts()
+        assert ctx.conditions.rinshan and ctx.conditions.is_sanma
+        assert (ctx.conditions.kita_count, ctx.conditions.num_players) == (1, 3)
+        calc = ctx.create_calculator()
+        assert isinstance(calc, core.HandEvaluator3P)
+        for result in (ctx.actual, ctx.calculate(calc)):
+            assert (result.han, result.fu) == (5, 20)
+            assert sorted(result.yaku) == [1, 4, 12, 14, 34]
+            assert (result.tsumo_agari_oya, result.tsumo_agari_ko) == (4000, 2000)
+        conditions = ctx.conditions
+        conditions.rinshan = False
+        assert ctx.calculate(calc, conditions).han == 4

@@ -17,6 +17,8 @@ use crate::action::Action3P;
 use crate::action::ActionType;
 #[cfg(feature = "python")]
 use crate::hand_evaluator::HandEvaluator;
+#[cfg(feature = "python")]
+use crate::hand_evaluator_3p::HandEvaluator3P;
 use crate::types::MeldType;
 #[cfg(feature = "python")]
 use crate::types::WinResult;
@@ -107,6 +109,46 @@ fn kan_response(following: &[Action], declarer: usize) -> Option<&[HuleData]> {
     }
 }
 
+/// The discard that the action at `idx` responds to, if it directly follows one.
+#[cfg(feature = "python")]
+fn discard_before(actions: &[Action], idx: usize) -> Option<(u8, u8)> {
+    match actions[..idx]
+        .iter()
+        .rev()
+        .find(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)))?
+    {
+        Action::DiscardTile { seat, tile, .. } => Some((*seat as u8, *tile)),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "python")]
+fn logged_call(seat: usize, meld: MeldType, tiles: &[u8], froms: &[usize]) -> EnvAction {
+    let action_type = match meld {
+        MeldType::Pon => ActionType::Pon,
+        MeldType::Daiminkan => ActionType::Daiminkan,
+        _ => ActionType::Chi,
+    };
+    let called = froms.iter().position(|&from| from != seat).unwrap_or(0);
+    let mut consumed = tiles.to_vec();
+    let tile = (called < consumed.len()).then(|| consumed.remove(called));
+    EnvAction::new(action_type, tile, consumed, Some(seat as u8))
+}
+
+/// Actions store consumed tiles in sorted order. Logs distinguish red fives
+/// but cannot identify the physical copy of an ordinary tile.
+#[cfg(feature = "python")]
+fn is_taken_claim(candidate: &EnvAction, taken: &EnvAction) -> bool {
+    let kind = |t: u8| (t / 4, matches!(t, 16 | 52 | 88));
+    candidate.action_type == taken.action_type
+        && candidate.tile.map(kind) == taken.tile.map(kind)
+        && candidate.consume_tiles.iter().copied().map(kind).eq(taken
+            .consume_tiles
+            .iter()
+            .copied()
+            .map(kind))
+}
+
 #[derive(Clone, Debug)]
 pub struct HuleData {
     pub seat: usize,
@@ -134,9 +176,14 @@ pub struct KyokuStepIterator {
     /// Queued (pid, observation) pairs for players who implicitly passed
     /// on a claim opportunity (pon/chi/ron) that existed in the log.
     pending_pass_obs: Vec<(u8, crate::observation::Observation)>,
-    /// Observation of the player who rons an ankan, taken before the ankan
+    /// Observations of the players who ron an ankan, taken before the ankan
     /// is applied, as in live play.
-    pending_ron_obs: Option<(u8, crate::observation::Observation)>,
+    pending_ron_obs: Vec<(u8, crate::observation::Observation)>,
+    /// RON steps of the second and later winners of a multiple ron, in
+    /// reverse order.
+    pending_ron_steps: Vec<(u8, crate::observation::Observation, EnvAction)>,
+    /// Dora reveals logged before the discard that reveals them.
+    deferred_doras: Vec<u8>,
 }
 
 #[cfg(feature = "python")]
@@ -151,9 +198,14 @@ pub struct KyokuStepIterator3P {
     /// Queued (pid, observation) pairs for players who implicitly passed
     /// on a claim opportunity (pon/ron) that existed in the log.
     pending_pass_obs: Vec<(u8, crate::observation_3p::Observation3P)>,
-    /// Observation of the player who rons an ankan, taken before the ankan
+    /// Observations of the players who ron an ankan, taken before the ankan
     /// is applied, as in live play.
-    pending_ron_obs: Option<(u8, crate::observation_3p::Observation3P)>,
+    pending_ron_obs: Vec<(u8, crate::observation_3p::Observation3P)>,
+    /// RON steps of the second and later winners of a multiple ron, in
+    /// reverse order.
+    pending_ron_steps: Vec<(u8, crate::observation_3p::Observation3P, EnvAction)>,
+    /// Dora reveals logged before the discard that reveals them.
+    deferred_doras: Vec<u8>,
 }
 
 #[cfg(feature = "python")]
@@ -216,6 +268,35 @@ impl KyokuStepIterator {
         }
     }
 
+    /// Observation for a call or ron taken in the log. When it responds to
+    /// a discard, the other claims the player could have made are offered
+    /// too, as in live play.
+    fn _claim_observation(
+        &mut self,
+        pid: u8,
+        env_action: &mut EnvAction,
+        log_action: &Action,
+    ) -> crate::errors::RiichiResult<crate::observation::Observation> {
+        use crate::state::legal_actions::GameStateLegalActions;
+        let saved_claims = self.state.current_claims.clone();
+        if let Some((discarder, tile)) = discard_before(&self.actions, self.idx)
+            && discarder != pid
+        {
+            let (claims, _) = self
+                .state
+                ._get_claim_actions_for_player(pid, discarder, tile);
+            if let Some(taken) = claims.iter().find(|c| is_taken_claim(c, env_action)) {
+                *env_action = taken.clone();
+            }
+            self.state.current_claims.insert(pid, claims);
+        }
+        let obs =
+            self.state
+                .get_observation_for_replay(pid, env_action, &format!("{:?}", log_action));
+        self.state.current_claims = saved_claims;
+        obs
+    }
+
     /// Peek at the next log action to determine if someone claimed.
     /// Returns all claimer seats (handles double/triple ron).
     fn _peek_next_claimers(&self) -> Vec<u8> {
@@ -251,12 +332,10 @@ impl KyokuStepIterator {
         };
 
         for &i in ronners {
-            // Replay emits a RON step only for the first winner.
-            let is_winner = match winners.iter().position(|h| h.seat == i as usize) {
-                Some(0) if keep_winner_obs => true,
-                Some(_) => continue,
-                None => false,
-            };
+            let is_winner = winners.iter().any(|h| h.seat == i as usize);
+            if is_winner && !keep_winner_obs {
+                continue;
+            }
 
             let orig_phase = self.state.phase;
             let orig_active = self.state.active_players.clone();
@@ -280,7 +359,7 @@ impl KyokuStepIterator {
             self.state.last_discard = orig_last_discard;
 
             if is_winner {
-                self.pending_ron_obs = Some((i, obs));
+                self.pending_ron_obs.push((i, obs));
                 continue;
             }
             self.pending_pass_obs.push((i, obs));
@@ -301,6 +380,16 @@ impl KyokuStepIterator {
             self.state.apply_log_action(action);
             self.idx += 1;
         }
+    }
+
+    /// Apply the kan doras that a discard reveals: the discarder decides
+    /// without them, the responders see them. Logs put the reveal either
+    /// right before the discard (live play) or right after it.
+    fn _apply_doras_revealed_by_discard(&mut self) {
+        for dora_marker in std::mem::take(&mut self.deferred_doras) {
+            self.state.apply_log_action(&Action::Dora { dora_marker });
+        }
+        self._apply_following_doras();
     }
 }
 
@@ -362,6 +451,9 @@ impl KyokuStepIterator {
                 let current_log_action = &actions[slf.idx];
                 slf.state.apply_log_action(current_log_action);
                 slf.idx += 1;
+                if action.action_type == ActionType::Discard {
+                    slf._apply_doras_revealed_by_discard();
+                }
 
                 // Collect pass observations for discards (including riichi discards)
                 if action.action_type == ActionType::Discard
@@ -388,6 +480,25 @@ impl KyokuStepIterator {
                 }
             }
 
+            // Then the remaining winners of a multiple ron
+            if let Some((pid, obs, ron_action)) = slf.pending_ron_steps.pop() {
+                if let Some(target) = slf.filter_seat {
+                    if pid == target {
+                        if slf.skip_single_action && obs._legal_actions.len() <= 1 {
+                            continue;
+                        }
+                        let py = slf.py();
+                        return Ok(Some((obs, ron_action).into_pyobject(py)?.unbind().into()));
+                    }
+                    continue;
+                } else {
+                    let py = slf.py();
+                    return Ok(Some(
+                        (pid, obs, ron_action).into_pyobject(py)?.unbind().into(),
+                    ));
+                }
+            }
+
             if slf.idx >= actions.len() {
                 return Ok(None);
             }
@@ -395,11 +506,23 @@ impl KyokuStepIterator {
             let action = &actions[slf.idx];
             match action {
                 Action::DealTile { .. }
-                | Action::Dora { .. }
                 | Action::BaBei { .. }
                 | Action::NoTile
                 | Action::LiuJu { .. } => {
                     slf.state.apply_log_action(action);
+                    slf.idx += 1;
+                }
+                Action::Dora { dora_marker } => {
+                    // A reveal logged right before a discard takes effect
+                    // with that discard.
+                    let next = actions[slf.idx..]
+                        .iter()
+                        .find(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)));
+                    if matches!(next, Some(Action::DiscardTile { .. })) {
+                        slf.deferred_doras.push(*dora_marker);
+                    } else {
+                        slf.state.apply_log_action(action);
+                    }
                     slf.idx += 1;
                 }
                 Action::Other(_) => {
@@ -458,6 +581,7 @@ impl KyokuStepIterator {
 
                         slf.state.apply_log_action(action);
                         slf.idx += 1;
+                        slf._apply_doras_revealed_by_discard();
 
                         // Collect pass observations for players who could
                         // have claimed this discard but didn't.
@@ -487,25 +611,11 @@ impl KyokuStepIterator {
                     seat,
                     meld_type,
                     tiles,
-                    ..
+                    froms,
                 } => {
                     let pid = *seat as u8;
-
-                    let env_action_type = match meld_type {
-                        MeldType::Chi => crate::action::ActionType::Chi,
-                        MeldType::Pon => crate::action::ActionType::Pon,
-                        MeldType::Daiminkan => crate::action::ActionType::Daiminkan,
-                        _ => crate::action::ActionType::Chi,
-                    };
-
-                    let t = tiles.first().copied();
-                    let env_action = EnvAction::new(env_action_type, t, tiles.to_vec(), None);
-
-                    let obs = slf.state.get_observation_for_replay(
-                        pid,
-                        &env_action,
-                        &format!("{:?}", action),
-                    )?;
+                    let mut env_action = logged_call(*seat, *meld_type, tiles, froms);
+                    let obs = slf._claim_observation(pid, &mut env_action, action)?;
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
@@ -615,37 +725,35 @@ impl KyokuStepIterator {
                     }
                 }
                 Action::Hule { hules } => {
-                    let first = &hules[0];
-                    let pid = first.seat as u8;
-
-                    // Detect chankan on Kita: mjsoul marks this as zimo=true,
-                    // but the winner is not the current player (they're ronning
-                    // the Kita declaration).
-                    let is_actual_tsumo = first.zimo && pid == slf.state.current_player;
-
-                    let atype = if is_actual_tsumo {
-                        crate::action::ActionType::Tsumo
-                    } else {
-                        crate::action::ActionType::Ron
-                    };
-                    let tile = if is_actual_tsumo {
-                        slf.state.drawn_tile
-                    } else {
-                        slf.state.last_discard.map(|(_, t)| t)
-                    };
-                    let env_action = EnvAction::new(atype, tile, Vec::new(), None);
-
-                    let obs = match slf.pending_ron_obs.take() {
-                        Some((seat, obs)) if seat == pid => obs,
-                        _ => slf.state.get_observation_for_replay(
-                            pid,
-                            &env_action,
-                            &format!("{:?}", action),
-                        )?,
-                    };
+                    // One step per winner; every winner decides on the state
+                    // before the win is applied.
+                    let mut stashed = std::mem::take(&mut slf.pending_ron_obs);
+                    let mut steps = Vec::with_capacity(hules.len());
+                    for hule in hules {
+                        let pid = hule.seat as u8;
+                        // A win by anyone but the player in turn is a ron.
+                        let is_tsumo = hule.zimo && pid == slf.state.current_player;
+                        let (atype, tile) = if is_tsumo {
+                            (ActionType::Tsumo, slf.state.drawn_tile)
+                        } else {
+                            (ActionType::Ron, slf.state.last_discard.map(|(_, t)| t))
+                        };
+                        let mut env_action = EnvAction::new(atype, tile, Vec::new(), None);
+                        let obs = match stashed.iter().position(|(seat, _)| *seat == pid) {
+                            Some(i) => stashed.swap_remove(i).1,
+                            None => slf._claim_observation(pid, &mut env_action, action)?,
+                        };
+                        steps.push((pid, obs, env_action));
+                    }
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
+
+                    steps.reverse();
+                    let Some((pid, obs, env_action)) = steps.pop() else {
+                        continue;
+                    };
+                    slf.pending_ron_steps = steps;
 
                     if let Some(target) = slf.filter_seat {
                         if pid == target {
@@ -734,6 +842,35 @@ impl KyokuStepIterator3P {
         }
     }
 
+    /// Observation for a call or ron taken in the log. When it responds to
+    /// a discard, the other claims the player could have made are offered
+    /// too, as in live play.
+    fn _claim_observation(
+        &mut self,
+        pid: u8,
+        env_action: &mut EnvAction,
+        log_action: &Action,
+    ) -> crate::errors::RiichiResult<crate::observation_3p::Observation3P> {
+        use crate::state_3p::legal_actions::GameState3PLegalActions;
+        let saved_claims = self.state.current_claims.clone();
+        if let Some((discarder, tile)) = discard_before(&self.actions, self.idx)
+            && discarder != pid
+        {
+            let (claims, _) = self
+                .state
+                ._get_claim_actions_for_player(pid, discarder, tile);
+            if let Some(taken) = claims.iter().find(|c| is_taken_claim(c, env_action)) {
+                *env_action = taken.clone();
+            }
+            self.state.current_claims.insert(pid, claims);
+        }
+        let obs =
+            self.state
+                .get_observation_for_replay(pid, env_action, &format!("{:?}", log_action));
+        self.state.current_claims = saved_claims;
+        obs
+    }
+
     /// Peek at the next log action to determine if someone claimed.
     /// Returns all claimer seats (handles double ron).
     fn _peek_next_claimers(&self) -> Vec<u8> {
@@ -769,12 +906,10 @@ impl KyokuStepIterator3P {
         };
 
         for &i in ronners {
-            // Replay emits a RON step only for the first winner.
-            let is_winner = match winners.iter().position(|h| h.seat == i as usize) {
-                Some(0) if keep_winner_obs => true,
-                Some(_) => continue,
-                None => false,
-            };
+            let is_winner = winners.iter().any(|h| h.seat == i as usize);
+            if is_winner && !keep_winner_obs {
+                continue;
+            }
 
             let orig_phase = self.state.phase;
             let orig_active = self.state.active_players.clone();
@@ -798,7 +933,7 @@ impl KyokuStepIterator3P {
             self.state.last_discard = orig_last_discard;
 
             if is_winner {
-                self.pending_ron_obs = Some((i, obs));
+                self.pending_ron_obs.push((i, obs));
                 continue;
             }
             self.pending_pass_obs.push((i, obs));
@@ -819,6 +954,16 @@ impl KyokuStepIterator3P {
             self.state.apply_log_action(action);
             self.idx += 1;
         }
+    }
+
+    /// Apply the kan doras that a discard reveals: the discarder decides
+    /// without them, the responders see them. Logs put the reveal either
+    /// right before the discard (live play) or right after it.
+    fn _apply_doras_revealed_by_discard(&mut self) {
+        for dora_marker in std::mem::take(&mut self.deferred_doras) {
+            self.state.apply_log_action(&Action::Dora { dora_marker });
+        }
+        self._apply_following_doras();
     }
 }
 
@@ -886,6 +1031,9 @@ impl KyokuStepIterator3P {
                 let current_log_action = &actions[slf.idx];
                 slf.state.apply_log_action(current_log_action);
                 slf.idx += 1;
+                if action.action_type == ActionType::Discard {
+                    slf._apply_doras_revealed_by_discard();
+                }
 
                 // Collect pass observations for discards (including riichi discards)
                 if action.action_type == ActionType::Discard
@@ -915,17 +1063,47 @@ impl KyokuStepIterator3P {
                 }
             }
 
+            // Then the remaining winners of a multiple ron
+            if let Some((pid, obs, ron_action)) = slf.pending_ron_steps.pop() {
+                let ron_action = Action3P::from_action(ron_action);
+                if let Some(target) = slf.filter_seat {
+                    if pid == target {
+                        if slf.skip_single_action && obs._legal_actions.len() <= 1 {
+                            continue;
+                        }
+                        let py = slf.py();
+                        return Ok(Some((obs, ron_action).into_pyobject(py)?.unbind().into()));
+                    }
+                    continue;
+                } else {
+                    let py = slf.py();
+                    return Ok(Some(
+                        (pid, obs, ron_action).into_pyobject(py)?.unbind().into(),
+                    ));
+                }
+            }
+
             if slf.idx >= actions.len() {
                 return Ok(None);
             }
 
             let action = &actions[slf.idx];
             match action {
-                Action::DealTile { .. }
-                | Action::Dora { .. }
-                | Action::NoTile
-                | Action::LiuJu { .. } => {
+                Action::DealTile { .. } | Action::NoTile | Action::LiuJu { .. } => {
                     slf.state.apply_log_action(action);
+                    slf.idx += 1;
+                }
+                Action::Dora { dora_marker } => {
+                    // A reveal logged right before a discard takes effect
+                    // with that discard.
+                    let next = actions[slf.idx..]
+                        .iter()
+                        .find(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)));
+                    if matches!(next, Some(Action::DiscardTile { .. })) {
+                        slf.deferred_doras.push(*dora_marker);
+                    } else {
+                        slf.state.apply_log_action(action);
+                    }
                     slf.idx += 1;
                 }
                 Action::Other(_) => {
@@ -1035,6 +1213,7 @@ impl KyokuStepIterator3P {
 
                         slf.state.apply_log_action(action);
                         slf.idx += 1;
+                        slf._apply_doras_revealed_by_discard();
 
                         // Collect pass observations for players who could
                         // have claimed this discard but didn't.
@@ -1065,29 +1244,11 @@ impl KyokuStepIterator3P {
                     seat,
                     meld_type,
                     tiles,
-                    ..
+                    froms,
                 } => {
                     let pid = *seat as u8;
-
-                    let env_action_type = match meld_type {
-                        MeldType::Chi => crate::action::ActionType::Chi,
-                        MeldType::Pon => crate::action::ActionType::Pon,
-                        MeldType::Daiminkan => crate::action::ActionType::Daiminkan,
-                        _ => crate::action::ActionType::Chi,
-                    };
-
-                    let t = tiles.first().copied();
-                    let env_action = EnvAction::new(env_action_type, t, tiles.to_vec(), None);
-
-                    // Pass observations for non-claimers are already collected
-                    // in the DiscardTile handler (via _peek_next_claimers).
-                    // No need to collect again here.
-
-                    let obs = slf.state.get_observation_for_replay(
-                        pid,
-                        &env_action,
-                        &format!("{:?}", action),
-                    )?;
+                    let mut env_action = logged_call(*seat, *meld_type, tiles, froms);
+                    let obs = slf._claim_observation(pid, &mut env_action, action)?;
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
@@ -1196,37 +1357,35 @@ impl KyokuStepIterator3P {
                     }
                 }
                 Action::Hule { hules } => {
-                    let first = &hules[0];
-                    let pid = first.seat as u8;
-
-                    // Detect chankan on Kita: mjsoul marks this as zimo=true,
-                    // but the winner is not the current player (they're ronning
-                    // the Kita declaration).
-                    let is_actual_tsumo = first.zimo && pid == slf.state.current_player;
-
-                    let atype = if is_actual_tsumo {
-                        crate::action::ActionType::Tsumo
-                    } else {
-                        crate::action::ActionType::Ron
-                    };
-                    let tile = if is_actual_tsumo {
-                        slf.state.drawn_tile
-                    } else {
-                        slf.state.last_discard.map(|(_, t)| t)
-                    };
-                    let env_action = EnvAction::new(atype, tile, Vec::new(), None);
-
-                    let obs = match slf.pending_ron_obs.take() {
-                        Some((seat, obs)) if seat == pid => obs,
-                        _ => slf.state.get_observation_for_replay(
-                            pid,
-                            &env_action,
-                            &format!("{:?}", action),
-                        )?,
-                    };
+                    // One step per winner; every winner decides on the state
+                    // before the win is applied.
+                    let mut stashed = std::mem::take(&mut slf.pending_ron_obs);
+                    let mut steps = Vec::with_capacity(hules.len());
+                    for hule in hules {
+                        let pid = hule.seat as u8;
+                        // A win by anyone but the player in turn is a ron.
+                        let is_tsumo = hule.zimo && pid == slf.state.current_player;
+                        let (atype, tile) = if is_tsumo {
+                            (ActionType::Tsumo, slf.state.drawn_tile)
+                        } else {
+                            (ActionType::Ron, slf.state.last_discard.map(|(_, t)| t))
+                        };
+                        let mut env_action = EnvAction::new(atype, tile, Vec::new(), None);
+                        let obs = match stashed.iter().position(|(seat, _)| *seat == pid) {
+                            Some(i) => stashed.swap_remove(i).1,
+                            None => slf._claim_observation(pid, &mut env_action, action)?,
+                        };
+                        steps.push((pid, obs, env_action));
+                    }
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
+
+                    steps.reverse();
+                    let Some((pid, obs, env_action)) = steps.pop() else {
+                        continue;
+                    };
+                    slf.pending_ron_steps = steps;
 
                     let env_action_3p = Action3P::from_action(env_action);
                     if let Some(target) = slf.filter_seat {
@@ -1271,6 +1430,9 @@ pub struct LogKyoku {
     pub paishan: Option<String>,
     #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(crate) actions: Arc<[Action]>,
+    /// Original events when a mixed-format log repeats a dora reveal.
+    #[cfg(feature = "python")]
+    recorded_actions: Option<Arc<[Action]>>,
     pub rule: crate::rule::GameRule,
     pub game_end_scores: Option<Vec<i32>>,
 }
@@ -1447,7 +1609,9 @@ impl LogKyoku {
                 filter_seat: seat,
                 skip_single_action,
                 pending_pass_obs: Vec::new(),
-                pending_ron_obs: None,
+                pending_ron_obs: Vec::new(),
+                pending_ron_steps: Vec::new(),
+                deferred_doras: Vec::new(),
             };
             Ok(Py::new(py, iter)?.into_any())
         } else {
@@ -1535,7 +1699,9 @@ impl LogKyoku {
                 pending_action: None,
                 filter_seat: seat,
                 pending_pass_obs: Vec::new(),
-                pending_ron_obs: None,
+                pending_ron_obs: Vec::new(),
+                pending_ron_steps: Vec::new(),
+                deferred_doras: Vec::new(),
                 skip_single_action,
             };
             Ok(Py::new(py, iter)?.into_any())
@@ -1596,7 +1762,7 @@ impl LogKyoku {
         events.append(nr_event)?;
 
         // Actions
-        for action in self.actions.iter() {
+        for action in self.recorded_actions.as_deref().unwrap_or(&self.actions) {
             let a_event = PyDict::new(py);
             let a_data = PyDict::new(py);
 
@@ -1856,7 +2022,6 @@ pub struct WinResultContextIterator {
     liqi: Vec<bool>,
     wliqi: Vec<bool>,
     ippatsu: Vec<bool>,
-    rinshan: Vec<bool>,
     is_first_turn: Vec<bool>,
     robbed_declaration: Option<ActionType>,
     current_doras: Vec<u8>,
@@ -1911,7 +2076,6 @@ impl WinResultContextIterator {
             liqi: vec![false; 4],
             wliqi: vec![false; 4],
             ippatsu: vec![false; 4],
-            rinshan: vec![false; 4],
             is_first_turn: vec![true; 4],
             robbed_declaration: None,
             current_doras: kyoku.doras.clone(),
@@ -1978,6 +2142,19 @@ impl WinResultContextIterator {
             .is_some_and(|winners| winners.iter().any(|h| h.seat != declarer))
     }
 
+    fn won_on_replacement_draw(&self, winner: usize) -> bool {
+        let mut prior = self.kyoku.actions[..self.action_index - 1]
+            .iter()
+            .rev()
+            .filter(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)));
+        matches!(prior.next(), Some(Action::DealTile { seat, .. }) if *seat == winner)
+            && matches!(prior.next(),
+                Some(Action::AnGangAddGang { seat, .. }
+                    | Action::BaBei { seat, .. }
+                    | Action::ChiPengGang { seat, meld_type: MeldType::Daiminkan, .. })
+                    if *seat == winner)
+    }
+
     pub fn do_next(&mut self) -> Option<WinResultContext> {
         if !self.pending_win_results.is_empty() {
             return Some(self.pending_win_results.remove(0));
@@ -1986,10 +2163,6 @@ impl WinResultContextIterator {
         while self.action_index < self.kyoku.actions.len() {
             let action = &self.kyoku.actions[self.action_index];
             self.action_index += 1;
-
-            if !matches!(action, Action::Hule { .. }) {
-                self.rinshan = vec![false; 4];
-            }
 
             match action {
                 Action::DiscardTile {
@@ -2041,7 +2214,6 @@ impl WinResultContextIterator {
 
                     if let Some(d) = doras {
                         self.current_doras = d.clone();
-                        self.rinshan[*seat] = true;
                     }
                     self._sync_doras_with_wall();
                 }
@@ -2051,7 +2223,6 @@ impl WinResultContextIterator {
                     tiles,
                     froms,
                 } => {
-                    self.rinshan = vec![false; 4];
                     self.ippatsu = vec![false; 4];
                     self.is_first_turn = vec![false; 4];
 
@@ -2081,8 +2252,6 @@ impl WinResultContextIterator {
                         called_tile: ct,
                     });
                     if *meld_type == MeldType::Daiminkan {
-                        self.rinshan[*seat] = true;
-
                         // New Kan flushes pending
                         if self.pending_minkan_doras > 0 {
                             self.dora_count += self.pending_minkan_doras;
@@ -2170,14 +2339,12 @@ impl WinResultContextIterator {
                             from_who: -1,
                             called_tile: None,
                         });
-                        self.rinshan[*seat] = true;
 
                         // Ankan: Immediate Reveal
                         if !self.wall.is_empty() {
                             self.dora_count += 1;
                         }
                     } else {
-                        self.rinshan[*seat] = true;
                         let mut upgraded = false;
                         for m in self.melds[*seat].iter_mut() {
                             if m.meld_type == MeldType::Pon && (m.tiles[0] / 4 == tiles[0] / 4) {
@@ -2221,7 +2388,6 @@ impl WinResultContextIterator {
                         self.current_hands[*seat].remove(pos);
                     }
                     self.kita_counts[*seat] += 1;
-                    self.rinshan[*seat] = true;
                     if let Some(d) = doras {
                         self.current_doras = d.clone();
                         self._sync_doras_with_wall();
@@ -2234,23 +2400,21 @@ impl WinResultContextIterator {
                         let win_tile = hule_data.hu_tile;
 
                         let is_zimo = hule_data.zimo;
+                        let rinshan = is_zimo && self.won_on_replacement_draw(seat);
 
                         let mut hand_136 = self.current_hands[seat].clone();
                         let melds_136 = self.melds[seat].clone();
 
-                        let num_players = self.kyoku.hands.len();
+                        // `hands` always has four entries in MjSoul-format records.
+                        let num_players = if self.kyoku.scores.len() == 3 { 3 } else { 4 };
                         let conditions = Conditions {
                             tsumo: is_zimo,
                             riichi: self.liqi[seat],
                             double_riichi: self.wliqi[seat],
                             ippatsu: self.ippatsu[seat],
-                            haitei: (self.current_left_tile_count == 0)
-                                && is_zimo
-                                && !self.rinshan[seat],
-                            houtei: (self.current_left_tile_count == 0)
-                                && !is_zimo
-                                && !self.rinshan[seat],
-                            rinshan: self.rinshan[seat],
+                            haitei: (self.current_left_tile_count == 0) && is_zimo && !rinshan,
+                            houtei: self.current_left_tile_count == 0 && !is_zimo,
+                            rinshan,
                             chankan: !is_zimo
                                 && matches!(robbed, Some(ActionType::Ankan | ActionType::Kakan)),
                             tsumo_first_turn: self.is_first_turn[seat] && is_zimo,
@@ -2261,7 +2425,8 @@ impl WinResultContextIterator {
                             riichi_sticks: 0, // Not tracked in basic loop?
                             honba: 0,         // Not tracked
                             kita_count: self.kita_counts[seat],
-                            ..Default::default()
+                            is_sanma: num_players == 3,
+                            num_players: num_players as u8,
                         };
 
                         if !is_zimo {
@@ -2282,9 +2447,16 @@ impl WinResultContextIterator {
                             vec![]
                         };
 
-                        let actual_result = {
-                            let calc = HandEvaluator::new(hand_136.clone(), melds_136.clone());
-                            calc.calc(
+                        // Only the 3p evaluator counts kita as dora.
+                        let actual_result = if num_players == 3 {
+                            HandEvaluator3P::new(hand_136.clone(), melds_136.clone()).calc(
+                                win_tile,
+                                dora_indicators.clone(),
+                                ura_indicators.clone(),
+                                Some(conditions.clone()),
+                            )
+                        } else {
+                            HandEvaluator::new(hand_136.clone(), melds_136.clone()).calc(
                                 win_tile,
                                 dora_indicators.clone(),
                                 ura_indicators.clone(),
@@ -2381,26 +2553,37 @@ impl WinResultContext {
         self.actual.clone()
     }
 
-    /// Creates an HandEvaluator initialized with the hand and melds from this context.
-    pub fn create_calculator(&self) -> HandEvaluator {
-        HandEvaluator::new(self.tiles.clone(), self.melds.clone())
+    pub fn create_calculator(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let tiles = self.tiles.clone();
+        let melds = self.melds.clone();
+        if self.conditions.is_sanma {
+            Ok(Py::new(py, HandEvaluator3P::new(tiles, melds))?.into_any())
+        } else {
+            Ok(Py::new(py, HandEvaluator::new(tiles, melds))?.into_any())
+        }
     }
 
-    /// Calculates the agari result using the provided calculator and conditions.
     #[pyo3(signature = (calculator, conditions=None))]
-    pub fn calculate(
+    fn calculate(
         &self,
-        calculator: &HandEvaluator,
+        calculator: ReplayCalculator<'_>,
         conditions: Option<Conditions>,
     ) -> WinResult {
-        let cond = conditions.unwrap_or_else(|| self.conditions.clone());
-        calculator.calc(
-            self.agari_tile,
-            self.dora_indicators.clone(),
-            self.ura_indicators.clone(),
-            Some(cond),
-        )
+        let conditions = Some(conditions.unwrap_or_else(|| self.conditions.clone()));
+        let doras = self.dora_indicators.clone();
+        let uras = self.ura_indicators.clone();
+        match calculator {
+            ReplayCalculator::Four(calc) => calc.calc(self.agari_tile, doras, uras, conditions),
+            ReplayCalculator::Three(calc) => calc.calc(self.agari_tile, doras, uras, conditions),
+        }
     }
+}
+
+#[cfg(feature = "python")]
+#[derive(FromPyObject)]
+enum ReplayCalculator<'py> {
+    Four(PyRef<'py, HandEvaluator>),
+    Three(PyRef<'py, HandEvaluator3P>),
 }
 
 pub struct TileConverter {}
