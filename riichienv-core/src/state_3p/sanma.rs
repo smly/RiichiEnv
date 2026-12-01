@@ -1,6 +1,5 @@
 use crate::action::{Action, ActionType};
 use crate::parser::tid_to_mjai;
-use crate::types::{Conditions, Wind};
 use serde_json::Value;
 
 use super::GameState3P;
@@ -67,71 +66,19 @@ impl GameState3P {
         }
 
         // Check other players for chankan-style ron on kita
-        let np: u8 = 3;
-        let mut chankan_ronners = Vec::new();
-        for i in 0..np {
-            if i == pid {
-                continue;
-            }
-            let hand = &self.players[i as usize].hand;
-            let melds = &self.players[i as usize].melds;
-
-            // Furiten check
-            let calc = crate::hand_evaluator_3p::HandEvaluator3P::new(hand.clone(), melds.clone());
-            let waits = calc.get_waits_u8();
-            let mut is_furiten = false;
-            for &w in &waits {
-                if self.players[i as usize]
-                    .discards
-                    .iter()
-                    .any(|&d| d / 4 == w)
-                {
-                    is_furiten = true;
-                    break;
-                }
-            }
-            if self.players[i as usize].missed_agari_riichi
-                || self.players[i as usize].missed_agari_doujun
-            {
-                is_furiten = true;
-            }
-
-            if is_furiten {
-                continue;
-            }
-
-            let p_wind = (i + np - self.oya) % np;
-            let cond = Conditions {
-                tsumo: false,
-                riichi: self.players[i as usize].riichi_declared,
-                double_riichi: self.players[i as usize].double_riichi_declared,
-                ippatsu: self.players[i as usize].ippatsu_cycle,
-                chankan: false, // Kita does not award chankan yaku
-                player_wind: Wind::from(p_wind),
-                round_wind: Wind::from(self.round_wind),
-                riichi_sticks: self.riichi_sticks,
-                honba: self.honba as u32,
-                is_sanma: true,
-                num_players: np,
-                kita_count: self.players[i as usize].kita_tiles.len() as u8,
-                ..Default::default()
-            };
-
-            let res = calc.calc(tile, self.wall.dora_indicators.clone(), vec![], Some(cond));
-
-            if res.is_win && (res.yakuman || res.han >= 1) {
-                chankan_ronners.push(i);
-                self.current_claims.entry(i).or_default().push(Action::new(
-                    ActionType::Ron,
-                    Some(tile),
-                    vec![],
-                    Some(i),
-                ));
-            } else if res.has_win_shape {
-                // Like a normal discard, a completed shape without a yaku
-                // causes temporary furiten even though Ron is not offered.
-                self.players[i as usize].missed_agari_doujun = true;
-            }
+        let (chankan_ronners, shape_only) = self._kita_ron_candidates(pid, tile);
+        for &i in &chankan_ronners {
+            self.current_claims.entry(i).or_default().push(Action::new(
+                ActionType::Ron,
+                Some(tile),
+                vec![],
+                Some(i),
+            ));
+        }
+        // Like a normal discard, a completed shape without a yaku causes
+        // temporary furiten even though Ron is not offered.
+        for &i in &shape_only {
+            self.players[i as usize].missed_agari_doujun = true;
         }
 
         if !chankan_ronners.is_empty() {

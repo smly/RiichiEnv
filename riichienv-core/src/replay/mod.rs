@@ -70,6 +70,7 @@ pub enum Action {
     BaBei {
         seat: usize,
         moqie: bool,
+        doras: Option<Vec<u8>>,
     },
     LiuJu {
         lj_type: u8,
@@ -77,6 +78,33 @@ pub enum Action {
         tiles: Vec<u8>,
     },
     Other(String),
+}
+
+impl Action {
+    /// Full list of dora indicators attached to this action, if any. MjSoul
+    /// records attach it to the action on which a kan dora becomes visible.
+    pub fn revealed_doras(&self) -> Option<&[u8]> {
+        match self {
+            Action::DiscardTile { doras, .. }
+            | Action::DealTile { doras, .. }
+            | Action::AnGangAddGang { doras, .. }
+            | Action::BaBei { doras, .. } => doras.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// A replacement draw confirms all passes. An unfinished log leaves the response unknown.
+#[cfg(feature = "python")]
+fn kan_response(following: &[Action], declarer: usize) -> Option<&[HuleData]> {
+    match following
+        .iter()
+        .find(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)))?
+    {
+        Action::Hule { hules } => Some(hules),
+        Action::DealTile { seat, .. } if *seat == declarer => Some(&[]),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -106,6 +134,9 @@ pub struct KyokuStepIterator {
     /// Queued (pid, observation) pairs for players who implicitly passed
     /// on a claim opportunity (pon/chi/ron) that existed in the log.
     pending_pass_obs: Vec<(u8, crate::observation::Observation)>,
+    /// Observation of the player who rons an ankan, taken before the ankan
+    /// is applied, as in live play.
+    pending_ron_obs: Option<(u8, crate::observation::Observation)>,
 }
 
 #[cfg(feature = "python")]
@@ -120,6 +151,9 @@ pub struct KyokuStepIterator3P {
     /// Queued (pid, observation) pairs for players who implicitly passed
     /// on a claim opportunity (pon/ron) that existed in the log.
     pending_pass_obs: Vec<(u8, crate::observation_3p::Observation3P)>,
+    /// Observation of the player who rons an ankan, taken before the ankan
+    /// is applied, as in live play.
+    pending_ron_obs: Option<(u8, crate::observation_3p::Observation3P)>,
 }
 
 #[cfg(feature = "python")]
@@ -135,12 +169,16 @@ impl KyokuStepIterator {
             if i == discarder {
                 continue;
             }
+            let (claim_actions, missed) =
+                self.state._get_claim_actions_for_player(i, discarder, tile);
+            // A completed shape without a yaku causes temporary furiten even
+            // though Ron is not offered, as in live play.
+            if missed {
+                self.state.players[i as usize].missed_agari_doujun = true;
+            }
             if claimers.contains(&i) {
                 continue;
             }
-
-            let (claim_actions, _missed) =
-                self.state._get_claim_actions_for_player(i, discarder, tile);
             if claim_actions.is_empty() {
                 continue;
             }
@@ -192,6 +230,76 @@ impl KyokuStepIterator {
                 .map(|h| h.seat as u8)
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+    /// Queue a pass observation for every player who could have ronned a kan
+    /// (or kita) declaration but didn't, and set the furiten that passing on
+    /// a win causes. `next_idx` is the first log action after the declaration.
+    ///
+    /// Live play opens the window before an ankan is applied, so only for
+    /// ankan the winner's observation is also saved here (`keep_winner_obs`).
+    fn _collect_kan_pass_observations(
+        &mut self,
+        declarer: u8,
+        tile: u8,
+        ronners: &[u8],
+        next_idx: usize,
+        keep_winner_obs: bool,
+    ) {
+        let Some(winners) = kan_response(&self.actions[next_idx..], declarer as usize) else {
+            return;
+        };
+
+        for &i in ronners {
+            // Replay emits a RON step only for the first winner.
+            let is_winner = match winners.iter().position(|h| h.seat == i as usize) {
+                Some(0) if keep_winner_obs => true,
+                Some(_) => continue,
+                None => false,
+            };
+
+            let orig_phase = self.state.phase;
+            let orig_active = self.state.active_players.clone();
+            let orig_claims = self.state.current_claims.clone();
+            let orig_last_discard = self.state.last_discard;
+
+            self.state.phase = crate::action::Phase::WaitResponse;
+            self.state.active_players = vec![i];
+            self.state.current_claims.clear();
+            self.state.current_claims.insert(
+                i,
+                vec![EnvAction::new(ActionType::Ron, Some(tile), vec![], Some(i))],
+            );
+            self.state.last_discard = Some((declarer, tile));
+
+            let obs = self.state.get_observation(i);
+
+            self.state.phase = orig_phase;
+            self.state.active_players = orig_active;
+            self.state.current_claims = orig_claims;
+            self.state.last_discard = orig_last_discard;
+
+            if is_winner {
+                self.pending_ron_obs = Some((i, obs));
+                continue;
+            }
+            self.pending_pass_obs.push((i, obs));
+
+            let iu = i as usize;
+            self.state.players[iu].missed_agari_doujun = true;
+            if self.state.players[iu].riichi_declared {
+                self.state.players[iu].missed_agari_riichi = true;
+            }
+        }
+    }
+
+    /// Apply the dora reveals that directly follow a kakan or kita in the
+    /// log. Live play reveals kan doras pending from earlier kans before the
+    /// response window opens, so they must be visible to the responders.
+    fn _apply_following_doras(&mut self) {
+        while let Some(action @ Action::Dora { .. }) = self.actions.get(self.idx) {
+            self.state.apply_log_action(action);
+            self.idx += 1;
         }
     }
 }
@@ -462,8 +570,34 @@ impl KyokuStepIterator {
                         &format!("{:?}", action),
                     )?;
 
+                    // Collect pass observations for players who could have
+                    // ronned this kan (chankan / kokushi on ankan) but didn't.
+                    // Live play opens the window before an ankan is applied,
+                    // but after a kakan (and its pending doras) is applied.
+                    let is_ankan = atype == crate::action::ActionType::Ankan;
+                    if is_ankan && let Some(ron_tile) = env_action.tile {
+                        let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
+                        if !ronners.is_empty() {
+                            // Live play logs the declaration before the
+                            // window opens, so responders see it in history.
+                            slf.state._push_kan_progression(*seat, *meld_type, tiles);
+                            slf.state.kan_progression_recorded = true;
+                        }
+                        let next_idx = slf.idx + 1;
+                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx, true);
+                    }
+
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
+
+                    if !is_ankan && let Some(ron_tile) = env_action.tile {
+                        slf._apply_following_doras();
+                        let ronners = slf.state._kan_ron_candidates(pid, ron_tile, false);
+                        let next_idx = slf.idx;
+                        slf._collect_kan_pass_observations(
+                            pid, ron_tile, &ronners, next_idx, false,
+                        );
+                    }
 
                     if let Some(target) = slf.filter_seat {
                         if pid == target {
@@ -501,11 +635,14 @@ impl KyokuStepIterator {
                     };
                     let env_action = EnvAction::new(atype, tile, Vec::new(), None);
 
-                    let obs = slf.state.get_observation_for_replay(
-                        pid,
-                        &env_action,
-                        &format!("{:?}", action),
-                    )?;
+                    let obs = match slf.pending_ron_obs.take() {
+                        Some((seat, obs)) if seat == pid => obs,
+                        _ => slf.state.get_observation_for_replay(
+                            pid,
+                            &env_action,
+                            &format!("{:?}", action),
+                        )?,
+                    };
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
@@ -548,12 +685,16 @@ impl KyokuStepIterator3P {
             if i == discarder {
                 continue;
             }
+            let (claim_actions, missed) =
+                self.state._get_claim_actions_for_player(i, discarder, tile);
+            // A completed shape without a yaku causes temporary furiten even
+            // though Ron is not offered, as in live play.
+            if missed {
+                self.state.players[i as usize].missed_agari_doujun = true;
+            }
             if claimers.contains(&i) {
                 continue;
             }
-
-            let (claim_actions, _missed) =
-                self.state._get_claim_actions_for_player(i, discarder, tile);
             if claim_actions.is_empty() {
                 continue;
             }
@@ -607,6 +748,76 @@ impl KyokuStepIterator3P {
                 .map(|h| h.seat as u8)
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+    /// Queue a pass observation for every player who could have ronned a kan
+    /// (or kita) declaration but didn't, and set the furiten that passing on
+    /// a win causes. `next_idx` is the first log action after the declaration.
+    ///
+    /// Live play opens the window before an ankan is applied, so only for
+    /// ankan the winner's observation is also saved here (`keep_winner_obs`).
+    fn _collect_kan_pass_observations(
+        &mut self,
+        declarer: u8,
+        tile: u8,
+        ronners: &[u8],
+        next_idx: usize,
+        keep_winner_obs: bool,
+    ) {
+        let Some(winners) = kan_response(&self.actions[next_idx..], declarer as usize) else {
+            return;
+        };
+
+        for &i in ronners {
+            // Replay emits a RON step only for the first winner.
+            let is_winner = match winners.iter().position(|h| h.seat == i as usize) {
+                Some(0) if keep_winner_obs => true,
+                Some(_) => continue,
+                None => false,
+            };
+
+            let orig_phase = self.state.phase;
+            let orig_active = self.state.active_players.clone();
+            let orig_claims = self.state.current_claims.clone();
+            let orig_last_discard = self.state.last_discard;
+
+            self.state.phase = crate::action::Phase::WaitResponse;
+            self.state.active_players = vec![i];
+            self.state.current_claims.clear();
+            self.state.current_claims.insert(
+                i,
+                vec![EnvAction::new(ActionType::Ron, Some(tile), vec![], Some(i))],
+            );
+            self.state.last_discard = Some((declarer, tile));
+
+            let obs = self.state.get_observation(i);
+
+            self.state.phase = orig_phase;
+            self.state.active_players = orig_active;
+            self.state.current_claims = orig_claims;
+            self.state.last_discard = orig_last_discard;
+
+            if is_winner {
+                self.pending_ron_obs = Some((i, obs));
+                continue;
+            }
+            self.pending_pass_obs.push((i, obs));
+
+            let iu = i as usize;
+            self.state.players[iu].missed_agari_doujun = true;
+            if self.state.players[iu].riichi_declared {
+                self.state.players[iu].missed_agari_riichi = true;
+            }
+        }
+    }
+
+    /// Apply the dora reveals that directly follow a kakan or kita in the
+    /// log. Live play reveals kan doras pending from earlier kans before the
+    /// response window opens, so they must be visible to the responders.
+    fn _apply_following_doras(&mut self) {
+        while let Some(action @ Action::Dora { .. }) = self.actions.get(self.idx) {
+            self.state.apply_log_action(action);
+            self.idx += 1;
         }
     }
 }
@@ -733,6 +944,21 @@ impl KyokuStepIterator3P {
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
+                    // Collect pass observations for players who could have
+                    // ronned this kita but didn't.
+                    if let Some((_, kita_tile)) = slf.state.last_discard {
+                        slf._apply_following_doras();
+                        let (ronners, shape_only) = slf.state._kita_ron_candidates(pid, kita_tile);
+                        let next_idx = slf.idx;
+                        slf._collect_kan_pass_observations(
+                            pid, kita_tile, &ronners, next_idx, false,
+                        );
+                        // A completed shape without a yaku still causes
+                        // temporary furiten, as in live play.
+                        for &i in &shape_only {
+                            slf.state.players[i as usize].missed_agari_doujun = true;
+                        }
+                    }
 
                     let env_action_3p = Action3P::from_action(env_action);
                     if let Some(target) = slf.filter_seat {
@@ -928,8 +1154,28 @@ impl KyokuStepIterator3P {
                         &format!("{:?}", action),
                     )?;
 
+                    // Collect pass observations for players who could have
+                    // ronned this kan (chankan / kokushi on ankan) but didn't.
+                    // Live play opens the window before an ankan is applied,
+                    // but after a kakan (and its pending doras) is applied.
+                    let is_ankan = atype == crate::action::ActionType::Ankan;
+                    if is_ankan && let Some(ron_tile) = env_action.tile {
+                        let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
+                        let next_idx = slf.idx + 1;
+                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx, true);
+                    }
+
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
+
+                    if !is_ankan && let Some(ron_tile) = env_action.tile {
+                        slf._apply_following_doras();
+                        let ronners = slf.state._kan_ron_candidates(pid, ron_tile, false);
+                        let next_idx = slf.idx;
+                        slf._collect_kan_pass_observations(
+                            pid, ron_tile, &ronners, next_idx, false,
+                        );
+                    }
 
                     let env_action_3p = Action3P::from_action(env_action);
                     if let Some(target) = slf.filter_seat {
@@ -970,11 +1216,14 @@ impl KyokuStepIterator3P {
                     };
                     let env_action = EnvAction::new(atype, tile, Vec::new(), None);
 
-                    let obs = slf.state.get_observation_for_replay(
-                        pid,
-                        &env_action,
-                        &format!("{:?}", action),
-                    )?;
+                    let obs = match slf.pending_ron_obs.take() {
+                        Some((seat, obs)) if seat == pid => obs,
+                        _ => slf.state.get_observation_for_replay(
+                            pid,
+                            &env_action,
+                            &format!("{:?}", action),
+                        )?,
+                    };
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
@@ -1198,6 +1447,7 @@ impl LogKyoku {
                 filter_seat: seat,
                 skip_single_action,
                 pending_pass_obs: Vec::new(),
+                pending_ron_obs: None,
             };
             Ok(Py::new(py, iter)?.into_any())
         } else {
@@ -1285,6 +1535,7 @@ impl LogKyoku {
                 pending_action: None,
                 filter_seat: seat,
                 pending_pass_obs: Vec::new(),
+                pending_ron_obs: None,
                 skip_single_action,
             };
             Ok(Py::new(py, iter)?.into_any())
@@ -1468,10 +1719,15 @@ impl LogKyoku {
                     a_event.set_item("name", "Dora")?;
                     a_data.set_item("dora_marker", TileConverter::to_string(*dora_marker))?;
                 }
-                Action::BaBei { seat, moqie } => {
+                Action::BaBei { seat, moqie, doras } => {
                     a_event.set_item("name", "BaBei")?;
                     a_data.set_item("seat", seat)?;
                     a_data.set_item("moqie", moqie)?;
+                    if let Some(d) = doras {
+                        let d_list =
+                            PyList::new(py, d.iter().map(|t| TileConverter::to_string(*t)))?;
+                        a_data.set_item("doras", d_list)?;
+                    }
                 }
                 Action::NoTile => {
                     a_event.set_item("name", "NoTile")?;
@@ -1602,10 +1858,7 @@ pub struct WinResultContextIterator {
     ippatsu: Vec<bool>,
     rinshan: Vec<bool>,
     is_first_turn: Vec<bool>,
-    last_action_was_kakan: bool,
-    kakan_tile: Option<u8>,
-    last_action_was_babei: bool,
-    ippatsu_before_babei: Vec<bool>,
+    robbed_declaration: Option<ActionType>,
     current_doras: Vec<u8>,
     _current_liqibang: u8,
     current_left_tile_count: u8,
@@ -1660,10 +1913,7 @@ impl WinResultContextIterator {
             ippatsu: vec![false; 4],
             rinshan: vec![false; 4],
             is_first_turn: vec![true; 4],
-            last_action_was_kakan: false,
-            kakan_tile: None,
-            last_action_was_babei: false,
-            ippatsu_before_babei: vec![false; 4],
+            robbed_declaration: None,
             current_doras: kyoku.doras.clone(),
             _current_liqibang: kyoku.liqibang,
             current_left_tile_count: kyoku.left_tile_count,
@@ -1723,6 +1973,11 @@ impl WinResultContextIterator {
         uras
     }
 
+    fn declaration_was_robbed(&self, declarer: usize) -> bool {
+        kan_response(&self.kyoku.actions[self.action_index..], declarer)
+            .is_some_and(|winners| winners.iter().any(|h| h.seat != declarer))
+    }
+
     pub fn do_next(&mut self) -> Option<WinResultContext> {
         if !self.pending_win_results.is_empty() {
             return Some(self.pending_win_results.remove(0));
@@ -1734,10 +1989,6 @@ impl WinResultContextIterator {
 
             if !matches!(action, Action::Hule { .. }) {
                 self.rinshan = vec![false; 4];
-                // Reset BaBei flag for non-Hule actions; ron-on-kita needs it in Hule handler
-                if !matches!(action, Action::BaBei { .. }) {
-                    self.last_action_was_babei = false;
-                }
             }
 
             match action {
@@ -1748,14 +1999,6 @@ impl WinResultContextIterator {
                     is_wliqi,
                     doras,
                 } => {
-                    if self.last_action_was_kakan {
-                        self.ippatsu = vec![false; 4];
-                        self.is_first_turn = vec![false; 4];
-                        self.last_action_was_kakan = false;
-                        self.last_action_was_babei = false;
-                        self.kakan_tile = None;
-                    }
-
                     if *is_wliqi {
                         self.wliqi[*seat] = true;
                         self.ippatsu[*seat] = true;
@@ -1789,13 +2032,6 @@ impl WinResultContextIterator {
                     doras,
                     left_tile_count,
                 } => {
-                    if self.last_action_was_kakan {
-                        self.ippatsu = vec![false; 4];
-                        self.is_first_turn = vec![false; 4];
-                        self.last_action_was_kakan = false;
-                        self.last_action_was_babei = false;
-                        self.kakan_tile = None;
-                    }
                     self.current_hands[*seat].push(*tile);
                     if let Some(c) = left_tile_count {
                         self.current_left_tile_count = *c;
@@ -1818,9 +2054,6 @@ impl WinResultContextIterator {
                     self.rinshan = vec![false; 4];
                     self.ippatsu = vec![false; 4];
                     self.is_first_turn = vec![false; 4];
-                    self.last_action_was_kakan = false;
-                    self.last_action_was_babei = false;
-                    self.kakan_tile = None;
 
                     for (i, t) in tiles.iter().enumerate() {
                         if i < froms.len() && froms[i] == *seat {
@@ -1883,7 +2116,17 @@ impl WinResultContextIterator {
                     tile_raw_id,
                     doras,
                 } => {
-                    self.rinshan = vec![false; 4];
+                    if self.declaration_was_robbed(*seat) {
+                        if *meld_type == MeldType::Ankan {
+                            // Kokushi wins before the closed kan resolves or reveals any dora.
+                            self.robbed_declaration = Some(ActionType::Ankan);
+                            continue;
+                        }
+                        self.robbed_declaration = Some(ActionType::Kakan);
+                    } else {
+                        self.ippatsu.fill(false);
+                        self.is_first_turn.fill(false);
+                    }
                     if let Some(d) = doras {
                         self.current_doras = d.clone();
                     }
@@ -1895,12 +2138,6 @@ impl WinResultContextIterator {
                     }
 
                     if *meld_type == MeldType::Ankan {
-                        self.ippatsu = vec![false; 4];
-                        self.is_first_turn = vec![false; 4];
-                        self.last_action_was_kakan = false;
-                        self.last_action_was_babei = false;
-                        self.kakan_tile = None;
-
                         let target_34 = *tile_raw_id;
                         for _ in 0..4 {
                             if let Some(pos) = self.current_hands[*seat]
@@ -1940,8 +2177,6 @@ impl WinResultContextIterator {
                             self.dora_count += 1;
                         }
                     } else {
-                        self.last_action_was_kakan = true;
-                        self.kakan_tile = Some(tiles[0]);
                         self.rinshan[*seat] = true;
                         let mut upgraded = false;
                         for m in self.melds[*seat].iter_mut() {
@@ -1970,13 +2205,13 @@ impl WinResultContextIterator {
                     }
                     self._sync_doras_with_wall();
                 }
-                Action::BaBei { seat, .. } => {
-                    // Save ippatsu state before clearing — ron on kita (chankan-like)
-                    // needs the pre-BaBei ippatsu state.
-                    self.ippatsu_before_babei = self.ippatsu.clone();
-                    self.ippatsu = vec![false; 4];
+                Action::BaBei { seat, doras, .. } => {
+                    if self.declaration_was_robbed(*seat) {
+                        self.robbed_declaration = Some(ActionType::Kita);
+                    } else {
+                        self.ippatsu.fill(false);
+                    }
                     self.is_first_turn = vec![false; 4];
-                    self.last_action_was_babei = true;
                     // Remove a North tile (z4 = tile_34=30) from hand
                     let north_34: u8 = 30;
                     if let Some(pos) = self.current_hands[*seat]
@@ -1987,29 +2222,18 @@ impl WinResultContextIterator {
                     }
                     self.kita_counts[*seat] += 1;
                     self.rinshan[*seat] = true;
+                    if let Some(d) = doras {
+                        self.current_doras = d.clone();
+                        self._sync_doras_with_wall();
+                    }
                 }
                 Action::Hule { hules } => {
+                    let robbed = self.robbed_declaration.take();
                     for hule_data in hules {
                         let seat = hule_data.seat;
                         let win_tile = hule_data.hu_tile;
 
                         let is_zimo = hule_data.zimo;
-
-                        let mut is_chankan = false;
-                        if !is_zimo
-                            && self.last_action_was_kakan
-                            && let Some(k) = self.kakan_tile
-                            && k / 4 == win_tile / 4
-                        {
-                            is_chankan = true;
-                        }
-
-                        // For ron on BaBei (kita), use ippatsu state from before BaBei cleared it
-                        let ippatsu = if !is_zimo && self.last_action_was_babei {
-                            self.ippatsu_before_babei[seat]
-                        } else {
-                            self.ippatsu[seat]
-                        };
 
                         let mut hand_136 = self.current_hands[seat].clone();
                         let melds_136 = self.melds[seat].clone();
@@ -2019,7 +2243,7 @@ impl WinResultContextIterator {
                             tsumo: is_zimo,
                             riichi: self.liqi[seat],
                             double_riichi: self.wliqi[seat],
-                            ippatsu,
+                            ippatsu: self.ippatsu[seat],
                             haitei: (self.current_left_tile_count == 0)
                                 && is_zimo
                                 && !self.rinshan[seat],
@@ -2027,7 +2251,8 @@ impl WinResultContextIterator {
                                 && !is_zimo
                                 && !self.rinshan[seat],
                             rinshan: self.rinshan[seat],
-                            chankan: is_chankan,
+                            chankan: !is_zimo
+                                && matches!(robbed, Some(ActionType::Ankan | ActionType::Kakan)),
                             tsumo_first_turn: self.is_first_turn[seat] && is_zimo,
                             player_wind: (((seat + num_players - self.kyoku.ju as usize)
                                 % num_players) as u8)

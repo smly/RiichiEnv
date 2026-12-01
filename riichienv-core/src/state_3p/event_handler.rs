@@ -387,6 +387,13 @@ impl GameState3PEventHandler for GameState3P {
 
     fn apply_log_action(&mut self, action: &LogAction) {
         let np: u8 = 3;
+        // MjSoul records carry the dora indicators on the action that
+        // reveals them instead of a separate dora event.
+        if let Some(doras) = action.revealed_doras()
+            && doras.len() > self.wall.dora_indicators.len()
+        {
+            self.wall.dora_indicators = doras.to_vec();
+        }
         match action {
             LogAction::DiscardTile {
                 seat,

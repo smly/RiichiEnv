@@ -352,6 +352,13 @@ impl GameStateEventHandler for GameState {
     }
 
     fn apply_log_action(&mut self, action: &LogAction) {
+        // MjSoul records carry the dora indicators on the action that
+        // reveals them instead of a separate dora event.
+        if let Some(doras) = action.revealed_doras()
+            && doras.len() > self.wall.dora_indicators.len()
+        {
+            self.wall.dora_indicators = doras.to_vec();
+        }
         match action {
             LogAction::DiscardTile {
                 seat,
@@ -597,39 +604,12 @@ impl GameStateEventHandler for GameState {
                 tiles,
                 ..
             } => {
-                // Update progression cache (replay mode).
+                // Update progression cache (replay mode), unless the replay
+                // iterator already recorded this declaration to build the
+                // observations of its response window.
                 #[cfg(feature = "python")]
-                if self.enable_seq_caching {
-                    use crate::observation::sequence_features::process_single_event_progression;
-                    use crate::parser::tid_to_mjai;
-                    use std::sync::Arc;
-
-                    let ev = if *meld_type == MeldType::Ankan {
-                        let t_val = tiles[0] / 4;
-                        let consumed_tids =
-                            [t_val * 4, t_val * 4 + 1, t_val * 4 + 2, t_val * 4 + 3];
-                        let consumed_strs: Vec<String> =
-                            consumed_tids.iter().map(|&t| tid_to_mjai(t)).collect();
-                        serde_json::json!({
-                            "type": "ankan",
-                            "actor": *seat,
-                            "consumed": consumed_strs,
-                        })
-                    } else {
-                        // Kakan
-                        let pai_str = tid_to_mjai(tiles[0]);
-                        serde_json::json!({
-                            "type": "kakan",
-                            "actor": *seat,
-                            "pai": pai_str,
-                        })
-                    };
-                    if let Some(entry) = process_single_event_progression(
-                        &ev,
-                        &mut self.round_seq_prog_pending_reach,
-                    ) {
-                        Arc::make_mut(&mut self.round_seq_progression).push(entry);
-                    }
+                if !std::mem::take(&mut self.kan_progression_recorded) {
+                    self._push_kan_progression(*seat, *meld_type, tiles);
                 }
 
                 if *meld_type == MeldType::Ankan {

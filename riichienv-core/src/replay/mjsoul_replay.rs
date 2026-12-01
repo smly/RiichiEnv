@@ -110,10 +110,13 @@ pub enum RawAction {
         #[serde(rename = "type")]
         meld_type: u64,
         tiles: String,
+        #[serde(default)]
+        doras: Vec<String>,
     },
     #[serde(rename = "Hule")]
     Hule { hules: Vec<HuleDataRaw> },
-    #[serde(rename = "dora")]
+    // `Kyoku.events()` exports this action as "Dora".
+    #[serde(rename = "dora", alias = "Dora")]
     Dora { dora_marker: String },
     #[serde(rename = "NoTile")]
     NoTile {},
@@ -624,6 +627,7 @@ impl MjSoulReplay {
                 seat,
                 meld_type,
                 tiles,
+                doras,
             } => {
                 let m_type = if meld_type == 3 {
                     MeldType::Ankan
@@ -636,7 +640,16 @@ impl MjSoulReplay {
                     meld_type: m_type,
                     tiles: vec![TileConverter::parse_tile_136(&tiles)],
                     tile_raw_id,
-                    doras: None, // Will be updated by Dora action or DealTile
+                    doras: if doras.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            doras
+                                .iter()
+                                .map(|v| TileConverter::parse_tile_136(v))
+                                .collect(),
+                        )
+                    },
                 }
             }
             RawAction::Hule { hules } => {
@@ -665,11 +678,20 @@ impl MjSoulReplay {
                 dora_marker: TileConverter::parse_tile_136(&dora_marker),
             },
             RawAction::NoTile {} => Action::NoTile,
-            RawAction::BaBei {
+            RawAction::BaBei { seat, moqie, doras } => Action::BaBei {
                 seat,
                 moqie,
-                doras: _,
-            } => Action::BaBei { seat, moqie },
+                doras: if doras.is_empty() {
+                    None
+                } else {
+                    Some(
+                        doras
+                            .iter()
+                            .map(|v| TileConverter::parse_tile_136(v))
+                            .collect(),
+                    )
+                },
+            },
             RawAction::LiuJu {
                 lj_type,
                 seat,

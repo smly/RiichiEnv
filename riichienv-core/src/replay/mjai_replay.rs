@@ -603,6 +603,7 @@ impl MjaiReplay {
                 builder.actions.push(Action::BaBei {
                     seat: actor,
                     moqie: false,
+                    doras: None,
                 });
             }
             MjaiEvent::Ryukyoku { delta, scores, .. } => {
