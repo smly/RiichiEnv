@@ -99,10 +99,3 @@ WinResult(is_win=True, yakuman=False, ron_agari=7700, ...)
 >>> results[0].yaku_list()
 [Yaku(id=14, name='平和', name_en='Pinfu', ...), ...]
 ```
-
-## Notebook Demos
-
-| Notebook | Description |
-|---|---|
-| `replay_demo.ipynb` | Basic viewer usage with `from_jsonl` |
-| `replay_debug.ipynb` | Viewer with programmatically constructed events via `from_list` |

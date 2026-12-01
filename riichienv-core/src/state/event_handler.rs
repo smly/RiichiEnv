@@ -371,37 +371,6 @@ impl GameStateEventHandler for GameState {
                 let t = *tile;
                 let is_tsumogiri = self.drawn_tile == Some(t) && !self.is_forced_tedashi(s as u8);
 
-                // Update progression cache (replay mode).
-                #[cfg(feature = "python")]
-                if self.enable_seq_caching {
-                    use crate::observation::sequence_features::process_single_event_progression;
-                    use crate::parser::tid_to_mjai;
-                    use std::sync::Arc;
-
-                    if *is_liqi || *is_wliqi {
-                        let ev = serde_json::json!({"type": "reach", "actor": s});
-                        if let Some(entry) = process_single_event_progression(
-                            &ev,
-                            &mut self.round_seq_prog_pending_reach,
-                        ) {
-                            Arc::make_mut(&mut self.round_seq_progression).push(entry);
-                        }
-                    }
-                    let pai = tid_to_mjai(t);
-                    let ev = serde_json::json!({
-                        "type": "dahai",
-                        "actor": s,
-                        "pai": pai,
-                        "tsumogiri": is_tsumogiri,
-                    });
-                    if let Some(entry) = process_single_event_progression(
-                        &ev,
-                        &mut self.round_seq_prog_pending_reach,
-                    ) {
-                        Arc::make_mut(&mut self.round_seq_progression).push(entry);
-                    }
-                }
-
                 if let Some(idx) = self.players[s].hand.iter().position(|&x| x == t) {
                     self.players[s].hand.remove(idx);
                 }
@@ -474,51 +443,6 @@ impl GameStateEventHandler for GameState {
                 tiles,
                 froms,
             } => {
-                // Update progression cache (replay mode).
-                #[cfg(feature = "python")]
-                if self.enable_seq_caching {
-                    use crate::observation::sequence_features::process_single_event_progression;
-                    use crate::parser::tid_to_mjai;
-                    use std::sync::Arc;
-
-                    let mtype_str = match meld_type {
-                        MeldType::Chi => "chi",
-                        MeldType::Pon => "pon",
-                        MeldType::Daiminkan => "daiminkan",
-                        _ => "",
-                    };
-                    if !mtype_str.is_empty() {
-                        let target = froms.iter().find(|&&f| f != *seat).copied().unwrap_or(0);
-                        let called_tile: Option<u8> = tiles
-                            .iter()
-                            .zip(froms.iter())
-                            .find(|&(_, &f)| f != *seat)
-                            .map(|(&t, _)| t);
-                        let consumed_tiles: Vec<u8> = tiles
-                            .iter()
-                            .zip(froms.iter())
-                            .filter(|&(_, &f)| f == *seat)
-                            .map(|(&t, _)| t)
-                            .collect();
-                        let pai_str = called_tile.map(tid_to_mjai).unwrap_or_default();
-                        let consumed_strs: Vec<String> =
-                            consumed_tiles.iter().map(|&t| tid_to_mjai(t)).collect();
-                        let ev = serde_json::json!({
-                            "type": mtype_str,
-                            "actor": *seat,
-                            "target": target,
-                            "pai": pai_str,
-                            "consumed": consumed_strs,
-                        });
-                        if let Some(entry) = process_single_event_progression(
-                            &ev,
-                            &mut self.round_seq_prog_pending_reach,
-                        ) {
-                            Arc::make_mut(&mut self.round_seq_progression).push(entry);
-                        }
-                    }
-                }
-
                 // Finalize pending riichi deposit (discard was claimed, not ronned)
                 if let Some(rp) = self.riichi_pending_acceptance.take() {
                     self.players[rp as usize].score -= 1000;
@@ -604,14 +528,6 @@ impl GameStateEventHandler for GameState {
                 tiles,
                 ..
             } => {
-                // Update progression cache (replay mode), unless the replay
-                // iterator already recorded this declaration to build the
-                // observations of its response window.
-                #[cfg(feature = "python")]
-                if !std::mem::take(&mut self.kan_progression_recorded) {
-                    self._push_kan_progression(*seat, *meld_type, tiles);
-                }
-
                 if *meld_type == MeldType::Ankan {
                     let t_val = tiles[0] / 4;
                     for _ in 0..4 {

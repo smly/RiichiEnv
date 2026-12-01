@@ -6,7 +6,6 @@ target
 trunk
 **/wandb
 **/.env
-riichienv-ml-xt/
 debug-riichienv-with-mortal
 mjsoul-parser
 **/.ipynb_checkpoints

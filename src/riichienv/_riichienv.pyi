@@ -435,34 +435,6 @@ class Observation:
             features = np.frombuffer(buf, dtype=np.float32).reshape(215, 34)
         """
         ...
-    def encode_seq_sparse(self, game_style: int = 1) -> bytes:
-        """Encode sequence features as sparse token ids.
-
-        Shape: variable-length 1-D array (up to 25 elements) / dtype: ``uint16``.
-        """
-        ...
-    def encode_seq_numeric(self) -> bytes:
-        """Encode sequence features as numeric values.
-
-        Shape: ``(12,)`` / dtype: ``float32``.
-        """
-        ...
-    def encode_seq_progression(self) -> bytes:
-        """Encode sequence progression features.
-
-        Shape: ``(N, 5)`` / dtype: ``uint16``.
-
-        Each row represents one action-history step with 5 token values.
-        """
-        ...
-    def encode_seq_candidates(self) -> bytes:
-        """Encode sequence candidate features.
-
-        Shape: ``(M, 4)`` / dtype: ``uint16``.
-
-        Each row represents one legal action candidate with 4 token values.
-        """
-        ...
     def __init__(self, *args: Any, **kwargs: Any): ...
 
 class Observation3P:

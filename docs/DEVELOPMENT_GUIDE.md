@@ -361,7 +361,7 @@ This project uses an automated GitHub Actions workflow for releases.
 ### 3. Creating a Release
 To publish a new version:
 
-1. Update the version number in `riichienv-core/Cargo.toml`, `riichienv-python/Cargo.toml`, `riichienv-wasm/Cargo.toml`, `pyproject.toml`, and `riichienv-ml/pyproject.toml`.
+1. Update the version number in `riichienv-core/Cargo.toml`, `riichienv-python/Cargo.toml`, `riichienv-wasm/Cargo.toml`, and `pyproject.toml`.
 2. Refresh and check the lockfiles without upgrading dependencies:
    ```bash
    cargo metadata --format-version 1 > /dev/null
