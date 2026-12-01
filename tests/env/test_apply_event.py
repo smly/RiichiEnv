@@ -627,3 +627,158 @@ class TestReplayFuriten:
                 assert p1_pass_has_ron[0] is True, "1st pass should include Ron"
         finally:
             os.unlink(path)
+
+
+def _pass_decisions(path: str, rule: str, seat: int) -> list[tuple[ActionType, bool]]:
+    """For each PASS decision of `seat`, return (preceding action type, RON was legal)."""
+    replay = MjaiReplay.from_jsonl(path, rule=rule)
+    result = []
+    for kyoku in replay.take_kyokus():
+        prev_type = None
+        for pid, obs, action in kyoku.steps(seat=None, skip_single_action=False):
+            if pid == seat and action.action_type == ActionType.PASS:
+                types = {a.action_type for a in obs.legal_actions()}
+                result.append((prev_type, ActionType.RON in types))
+            else:
+                prev_type = action.action_type
+    return result
+
+
+# P0 pons 4p and later upgrades it to a kakan. P2 becomes tenpai on 4p/7p
+# (tanyao) before the kakan, so the kakan opens a chankan window for P2.
+_CHANKAN_TEHAIS_JSON = (
+    '["4p","4p","1m","9m","1s","9s","1p","9p","1z","2z","3z","4z","5z"],'
+    '["1m","2m","4m","5m","7m","8m","1s","2s","4s","5s","7s","8s","3z"],'
+    '["2m","3m","4m","3s","4s","5s","6s","7s","8s","5p","2p","2p","1z"],'
+    '["1m","2m","4m","5m","7m","8m","1p","2p","9p","9s","9s","2z","3z"]'
+)
+
+
+def _chankan_prefix(p2_riichi: bool) -> list[str]:
+    p2_turn = ['{"type":"tsumo","actor":2,"pai":"6p"}']
+    if p2_riichi:
+        p2_turn += [
+            '{"type":"reach","actor":2}',
+            '{"type":"dahai","actor":2,"pai":"1z","tsumogiri":false}',
+            '{"type":"reach_accepted","actor":2}',
+        ]
+    else:
+        p2_turn += ['{"type":"dahai","actor":2,"pai":"1z","tsumogiri":false}']
+    return [
+        '{"type":"start_game"}',
+        '{"type":"start_kyoku","bakaze":"E","kyoku":1,"honba":0,"kyoutaku":0,'
+        '"oya":0,"scores":[25000,25000,25000,25000],"dora_marker":"9m",'
+        '"tehais":[' + _CHANKAN_TEHAIS_JSON + "]}",
+        '{"type":"tsumo","actor":0,"pai":"6z"}',
+        '{"type":"dahai","actor":0,"pai":"6z","tsumogiri":true}',
+        '{"type":"tsumo","actor":1,"pai":"4p"}',
+        '{"type":"dahai","actor":1,"pai":"4p","tsumogiri":true}',
+        '{"type":"pon","actor":0,"target":1,"pai":"4p","consumed":["4p","4p"]}',
+        '{"type":"dahai","actor":0,"pai":"1m","tsumogiri":false}',
+        '{"type":"tsumo","actor":1,"pai":"6z"}',
+        '{"type":"dahai","actor":1,"pai":"6z","tsumogiri":true}',
+        *p2_turn,
+        '{"type":"tsumo","actor":3,"pai":"6z"}',
+        '{"type":"dahai","actor":3,"pai":"6z","tsumogiri":true}',
+        # P0 draws the 4th 4p and declares kakan — P2 can ron by chankan
+        '{"type":"tsumo","actor":0,"pai":"4p"}',
+        '{"type":"kakan","actor":0,"pai":"4p","consumed":["4p","4p","4p"]}',
+    ]
+
+
+_CHANKAN_PASSED_SUFFIX = [
+    '{"type":"tsumo","actor":0,"pai":"7z"}',
+    '{"type":"dora","dora_marker":"9s"}',
+    '{"type":"dahai","actor":0,"pai":"7z","tsumogiri":true}',
+    # P1 discards 7p, P2's other winning tile, within the same go-around
+    '{"type":"tsumo","actor":1,"pai":"7p"}',
+    '{"type":"dahai","actor":1,"pai":"7p","tsumogiri":true}',
+    '{"type":"tsumo","actor":2,"pai":"7z"}',
+    '{"type":"dahai","actor":2,"pai":"7z","tsumogiri":true}',
+    # P3 discards 7p after P2's own discard
+    '{"type":"tsumo","actor":3,"pai":"7p"}',
+    '{"type":"dahai","actor":3,"pai":"7p","tsumogiri":true}',
+    '{"type":"ryukyoku","reason":"test"}',
+    '{"type":"end_kyoku"}',
+    '{"type":"end_game"}',
+]
+
+
+class TestReplayChankanPass:
+    """Replay must cover the chankan response window like live play does."""
+
+    def test_chankan_pass_is_a_decision_and_sets_doujun_furiten(self):
+        path = _write_jsonl(_chankan_prefix(p2_riichi=False) + _CHANKAN_PASSED_SUFFIX)
+        try:
+            decisions = _pass_decisions(path, "tenhou", seat=2)
+        finally:
+            os.unlink(path)
+        assert decisions == [
+            # Passing on the chankan is a RON/PASS decision.
+            (ActionType.KAKAN, True),
+            # Same-turn furiten: P1's 7p can be chi'd but not ronned.
+            (ActionType.DISCARD, False),
+            # Furiten cleared by P2's own discard: P3's 7p can be ronned.
+            (ActionType.DISCARD, True),
+        ]
+
+    def test_chankan_pass_in_riichi_is_permanent_furiten(self):
+        path = _write_jsonl(_chankan_prefix(p2_riichi=True) + _CHANKAN_PASSED_SUFFIX)
+        try:
+            decisions = _pass_decisions(path, "tenhou", seat=2)
+        finally:
+            os.unlink(path)
+        # After passing the chankan in riichi, no later 7p may offer RON.
+        assert decisions == [(ActionType.KAKAN, True)]
+
+    def test_chankan_ron_has_no_synthetic_pass(self):
+        lines = _chankan_prefix(p2_riichi=False) + [
+            '{"type":"hora","actor":2,"target":0,"pai":"4p"}',
+            '{"type":"end_kyoku"}',
+            '{"type":"end_game"}',
+        ]
+        path = _write_jsonl(lines)
+        try:
+            replay = MjaiReplay.from_jsonl(path, rule="tenhou")
+            p2_actions = []
+            for kyoku in replay.take_kyokus():
+                for pid, _obs, action in kyoku.steps(seat=None, skip_single_action=False):
+                    if pid == 2:
+                        p2_actions.append(action.action_type)
+        finally:
+            os.unlink(path)
+        assert p2_actions[-1] == ActionType.RON
+        assert ActionType.PASS not in p2_actions
+
+    def test_kita_pass_is_a_decision_and_sets_doujun_furiten_3p(self):
+        lines = [
+            '{"type":"start_game"}',
+            '{"type":"start_kyoku","bakaze":"E","kyoku":1,"honba":0,"kyoutaku":0,'
+            '"oya":0,"scores":[35000,35000,35000],"dora_marker":"1s",'
+            '"tehais":['
+            '["1s","2s","3s","4s","5s","6s","7s","8s","9s","1z","1z","2z","2z"],'
+            '["4z","4z","1s","2s","3s","4s","5s","6s","7s","8s","9s","3z","3z"],'
+            '["5z","5z","5z","1p","2p","3p","4p","5p","6p","7p","8p","9p","4z"]'
+            "]}",
+            '{"type":"tsumo","actor":0,"pai":"6z"}',
+            '{"type":"dahai","actor":0,"pai":"6z","tsumogiri":true}',
+            # P1 declares kita — P2 (4z tanki, haku) can ron it
+            '{"type":"tsumo","actor":1,"pai":"7z"}',
+            '{"type":"kita","actor":1,"pai":"4z"}',
+            # P1 then discards another 4z within the same go-around
+            '{"type":"tsumo","actor":1,"pai":"7z"}',
+            '{"type":"dahai","actor":1,"pai":"4z","tsumogiri":false}',
+            '{"type":"tsumo","actor":2,"pai":"6z"}',
+            '{"type":"dahai","actor":2,"pai":"6z","tsumogiri":true}',
+            '{"type":"ryukyoku","reason":"test"}',
+            '{"type":"end_kyoku"}',
+            '{"type":"end_game"}',
+        ]
+        path = _write_jsonl(lines)
+        try:
+            decisions = _pass_decisions(path, "mjsoul", seat=2)
+        finally:
+            os.unlink(path)
+        # Only the kita is a RON/PASS decision; the following 4z discard
+        # falls under same-turn furiten and offers nothing.
+        assert decisions == [(ActionType.KITA, True)]
