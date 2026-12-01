@@ -115,7 +115,8 @@ pub enum RawAction {
     },
     #[serde(rename = "Hule")]
     Hule { hules: Vec<HuleDataRaw> },
-    #[serde(rename = "dora")]
+    // `Kyoku.events()` exports this action as "Dora".
+    #[serde(rename = "dora", alias = "Dora")]
     Dora { dora_marker: String },
     #[serde(rename = "NoTile")]
     NoTile {},

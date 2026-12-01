@@ -94,6 +94,26 @@ impl Action {
     }
 }
 
+/// Seats that ron the kan (or kita) declared by `declarer`, looking at the log
+/// from `next_idx`. Dora reveals between the declaration and the win are
+/// skipped. MjSoul marks a ron on kita as zimo=true, so the winner is
+/// identified by seat rather than by the zimo flag.
+#[cfg(feature = "python")]
+fn kan_ronners(actions: &[Action], declarer: u8, next_idx: usize) -> Vec<u8> {
+    let next = actions
+        .iter()
+        .skip(next_idx)
+        .find(|a| !matches!(a, Action::Dora { .. }));
+    match next {
+        Some(Action::Hule { hules }) => hules
+            .iter()
+            .map(|h| h.seat as u8)
+            .filter(|&s| s != declarer)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HuleData {
     pub seat: usize,
@@ -220,15 +240,11 @@ impl KyokuStepIterator {
         }
     }
     /// Queue a pass observation for every player who could have ronned a kan
-    /// (or kita) declaration but didn't. This mirrors the chankan response
-    /// window of live play, including the furiten that passing on a win
-    /// causes.
+    /// (or kita) declaration but didn't, and set the furiten that passing on
+    /// a win causes. `next_idx` is the first log action after the declaration.
     ///
-    /// `next_idx` is the index of the first log action after the declaration.
-    /// Kakan and kita are applied before the window opens; ankan is not, so
-    /// for ankan this must be called before the declaration is applied, with
-    /// `keep_winner_obs` set so that the winner's observation is taken from
-    /// the same state.
+    /// Live play opens the window before an ankan is applied, so only for
+    /// ankan the winner's observation is also saved here (`keep_winner_obs`).
     fn _collect_kan_pass_observations(
         &mut self,
         declarer: u8,
@@ -237,7 +253,7 @@ impl KyokuStepIterator {
         next_idx: usize,
         keep_winner_obs: bool,
     ) {
-        let claimers = self._peek_next_kan_ronners(declarer, next_idx);
+        let claimers = kan_ronners(&self.actions, declarer, next_idx);
 
         for &i in ronners {
             // Replay emits a RON step only for the first winner.
@@ -278,26 +294,6 @@ impl KyokuStepIterator {
             if self.state.players[iu].riichi_declared {
                 self.state.players[iu].missed_agari_riichi = true;
             }
-        }
-    }
-
-    /// Seats that ron the kan (or kita) declared by `declarer`, looking at
-    /// the log from `next_idx`. Dora reveals between the declaration and the
-    /// win are skipped. MjSoul marks a ron on kita as zimo=true, so the winner
-    /// is identified by seat rather than by the zimo flag.
-    fn _peek_next_kan_ronners(&self, declarer: u8, next_idx: usize) -> Vec<u8> {
-        let next = self
-            .actions
-            .iter()
-            .skip(next_idx)
-            .find(|a| !matches!(a, Action::Dora { .. }));
-        match next {
-            Some(Action::Hule { hules }) => hules
-                .iter()
-                .map(|h| h.seat as u8)
-                .filter(|&s| s != declarer)
-                .collect(),
-            _ => Vec::new(),
         }
     }
 
@@ -759,15 +755,11 @@ impl KyokuStepIterator3P {
         }
     }
     /// Queue a pass observation for every player who could have ronned a kan
-    /// (or kita) declaration but didn't. This mirrors the chankan response
-    /// window of live play, including the furiten that passing on a win
-    /// causes.
+    /// (or kita) declaration but didn't, and set the furiten that passing on
+    /// a win causes. `next_idx` is the first log action after the declaration.
     ///
-    /// `next_idx` is the index of the first log action after the declaration.
-    /// Kakan and kita are applied before the window opens; ankan is not, so
-    /// for ankan this must be called before the declaration is applied, with
-    /// `keep_winner_obs` set so that the winner's observation is taken from
-    /// the same state.
+    /// Live play opens the window before an ankan is applied, so only for
+    /// ankan the winner's observation is also saved here (`keep_winner_obs`).
     fn _collect_kan_pass_observations(
         &mut self,
         declarer: u8,
@@ -776,7 +768,7 @@ impl KyokuStepIterator3P {
         next_idx: usize,
         keep_winner_obs: bool,
     ) {
-        let claimers = self._peek_next_kan_ronners(declarer, next_idx);
+        let claimers = kan_ronners(&self.actions, declarer, next_idx);
 
         for &i in ronners {
             // Replay emits a RON step only for the first winner.
@@ -817,26 +809,6 @@ impl KyokuStepIterator3P {
             if self.state.players[iu].riichi_declared {
                 self.state.players[iu].missed_agari_riichi = true;
             }
-        }
-    }
-
-    /// Seats that ron the kan (or kita) declared by `declarer`, looking at
-    /// the log from `next_idx`. Dora reveals between the declaration and the
-    /// win are skipped. MjSoul marks a ron on kita as zimo=true, so the winner
-    /// is identified by seat rather than by the zimo flag.
-    fn _peek_next_kan_ronners(&self, declarer: u8, next_idx: usize) -> Vec<u8> {
-        let next = self
-            .actions
-            .iter()
-            .skip(next_idx)
-            .find(|a| !matches!(a, Action::Dora { .. }));
-        match next {
-            Some(Action::Hule { hules }) => hules
-                .iter()
-                .map(|h| h.seat as u8)
-                .filter(|&s| s != declarer)
-                .collect(),
-            _ => Vec::new(),
         }
     }
 

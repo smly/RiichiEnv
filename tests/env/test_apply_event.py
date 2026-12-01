@@ -1406,3 +1406,12 @@ class TestMjSoulReplayDoras:
         (kyoku,) = MjSoulReplay.from_dict(paifu).take_kyokus()
         exported = {"data": [kyoku.events()]}
         assert self._dora_counts(exported) == self._dora_counts(paifu)
+
+    def test_separate_dora_action_survives_events_round_trip_3p(self):
+        paifu = _mjsoul_kita_kyoku(kita_doras=[], draw_doras=[])
+        paifu["data"][0].insert(2, {"name": "dora", "data": {"dora_marker": "3p"}})
+        (kyoku,) = MjSoulReplay.from_dict(paifu).take_kyokus()
+        exported = {"data": [kyoku.events()]}
+        steps = self._dora_counts(exported)
+        assert steps == self._dora_counts(paifu)
+        assert (1, ActionType.PASS, 2) in steps

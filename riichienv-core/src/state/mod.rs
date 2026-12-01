@@ -1321,8 +1321,6 @@ impl GameState {
         }
     }
 
-    /// Log the mjai event that declares an ankan or daiminkan.
-    /// Kakan is logged in step(), before its chankan window.
     /// Record an ankan/kakan declaration in the progression cache (replay
     /// mode, where no mjai event is pushed).
     #[cfg(feature = "python")]
@@ -1354,6 +1352,8 @@ impl GameState {
         }
     }
 
+    /// Log the mjai event that declares an ankan or daiminkan.
+    /// Kakan is logged in step(), before its chankan window.
     fn _log_kan_declaration(&mut self, pid: u8, action: &Action) {
         if !self.skip_mjai_logging {
             let m_type = match action.action_type {
