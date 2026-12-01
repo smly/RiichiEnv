@@ -91,7 +91,7 @@ testpaths = ["tests"]
 norecursedirs = ["trunk"]
 
 [tool.ty.src]
-exclude = ["scripts", "tests", "demos", "riichienv-ml-xt", "riichienv-validation", "riichienv-ui/demos"]
+exclude = ["scripts", "tests", "demos", "riichienv-validation", "riichienv-ui/demos"]
 
 [tool.importlinter]
 root_packages = ["riichienv"]
