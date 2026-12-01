@@ -16,6 +16,7 @@ import tempfile
 import pytest
 
 from riichienv import ActionType, GameRule, MjaiReplay, MjSoulReplay, RiichiEnv
+from riichienv.convert import tid_to_mpsz
 
 # ---------------------------------------------------------------------------
 # Fixtures: hand setups that guarantee specific claim opportunities
@@ -723,16 +724,15 @@ def _chankan_prefix(p2_riichi: bool, tehais: str = _CHANKAN_TEHAIS_JSON) -> list
 
 # P0 holds three 9p and draws the fourth to declare ankan. P2 is kokushi
 # tenpai on 9p (pair of 1m).
+_ANKAN_KOKUSHI_HANDS = [
+    ["9p", "9p", "9p", "2m", "3m", "4m", "6m", "7m", "8m", "2s", "3s", "4s", "6s"],
+    ["2m", "3m", "4m", "6m", "7m", "8m", "2s", "3s", "4s", "6s", "7s", "8s", "2p"],
+    ["1m", "1m", "9m", "1p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z"],
+    ["2m", "3m", "4m", "6m", "7m", "8m", "2s", "3s", "4s", "6s", "7s", "8s", "3p"],
+]
 _ANKAN_KOKUSHI_PREFIX = [
     '{"type":"start_game"}',
-    '{"type":"start_kyoku","bakaze":"E","kyoku":1,"honba":0,"kyoutaku":0,'
-    '"oya":0,"scores":[25000,25000,25000,25000],"dora_marker":"5s",'
-    '"tehais":['
-    '["9p","9p","9p","2m","3m","4m","6m","7m","8m","2s","3s","4s","6s"],'
-    '["2m","3m","4m","6m","7m","8m","2s","3s","4s","6s","7s","8s","2p"],'
-    '["1m","1m","9m","1p","1s","9s","1z","2z","3z","4z","5z","6z","7z"],'
-    '["2m","3m","4m","6m","7m","8m","2s","3s","4s","6s","7s","8s","3p"]'
-    "]}",
+    json.dumps(_start_kyoku_event_4p(_ANKAN_KOKUSHI_HANDS) | {"dora_marker": "5s"}),
     '{"type":"tsumo","actor":0,"pai":"9p"}',
     '{"type":"ankan","actor":0,"consumed":["9p","9p","9p","9p"]}',
 ]
@@ -766,6 +766,16 @@ _CHANKAN_PASSED_SUFFIX = [
 
 class TestReplayChankanPass:
     """Replay must cover the chankan response window like live play does."""
+
+    @pytest.mark.parametrize(
+        ("lines", "window"),
+        [(_chankan_prefix(False), ActionType.KAKAN), (_ANKAN_KOKUSHI_PREFIX, ActionType.ANKAN)],
+        ids=["kakan", "ankan"],
+    )
+    def test_truncated_kan_has_no_pass(self, tmp_path, lines, window):
+        path = tmp_path / "truncated.jsonl"
+        path.write_text("\n".join(lines))
+        assert _window_actions(str(path), "mjsoul", window) == []
 
     def test_chankan_pass_is_a_decision_and_sets_doujun_furiten(self):
         path = _write_jsonl(_chankan_prefix(p2_riichi=False) + _CHANKAN_PASSED_SUFFIX)
@@ -1302,15 +1312,12 @@ def _mjsoul_kita_kyoku(kita_doras: list[str], draw_doras: list[str]) -> dict:
     return {"data": [actions]}
 
 
-def _mjsoul_kita_ron_kyoku() -> dict:
-    """Same deal, but P1 rons the kita, which also reveals a kan dora."""
-    paifu = _mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[])
-    actions = paifu["data"][0][:2]
+def _mjsoul_kokushi_ron(seat, tile, hand, *, zimo=False):
     hule = {
-        "seat": 1,
-        "hu_tile": "4z",
-        "zimo": False,
-        "hand": actions[0]["data"]["tiles1"],
+        "seat": seat,
+        "hu_tile": tile,
+        "zimo": zimo,
+        "hand": hand,
         "count": 13,
         "fu": 30,
         "fans": [{"id": 42, "val": 13}],
@@ -1319,8 +1326,7 @@ def _mjsoul_kita_ron_kyoku() -> dict:
         "point_zimo_qin": 0,
         "point_zimo_xian": 0,
     }
-    actions.append({"name": "Hule", "data": {"hules": [hule]}})
-    return {"data": [actions]}
+    return {"name": "Hule", "data": {"hules": [hule]}}
 
 
 def _mjsoul_kakan_after_daiminkan_kyoku() -> dict:
@@ -1395,11 +1401,45 @@ class TestMjSoulReplayDoras:
         kakan = steps.index((1, ActionType.KAKAN, 1))
         assert steps[kakan + 1] == (2, ActionType.PASS, 2)
 
-    def test_doras_on_kita_reach_the_win_calculation_3p(self):
-        replay = MjSoulReplay.from_dict(_mjsoul_kita_ron_kyoku())
-        (kyoku,) = replay.take_kyokus()
+    def test_truncated_kita_after_dora_has_no_pass_3p(self):
+        actions = _mjsoul_kita_kyoku(kita_doras=[], draw_doras=[])["data"][0][:2]
+        actions.append({"name": "Dora", "data": {"dora_marker": "3p"}})
+        assert self._dora_counts({"data": [actions]}) == [(0, ActionType.KITA, 1)]
+
+    @pytest.mark.parametrize("zimo", [False, True])
+    def test_doras_on_kita_reach_the_win_calculation_3p(self, zimo):
+        actions = _mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[])["data"][0][:2]
+        actions.append(_mjsoul_kokushi_ron(1, "4z", actions[0]["data"]["tiles1"], zimo=zimo))
+        (kyoku,) = MjSoulReplay.from_dict({"data": [actions]}).take_kyokus()
         (ctx,) = kyoku.take_win_result_contexts()
+        assert not ctx.conditions.tsumo
+        assert not ctx.conditions.chankan
         assert len(ctx.dora_indicators) == 2
+
+    def test_robbed_ankan_does_not_reveal_dora_from_wall(self):
+        hands = _ANKAN_KOKUSHI_HANDS
+        wall = _build_wall(hands, ["9p"], dead_wall=["5p", "5p", "6p", "6p"], indicator="5s")
+        new_round = {
+            "tiles0": hands[0] + ["9p"],
+            "tiles1": hands[1],
+            "tiles2": hands[2],
+            "tiles3": hands[3],
+            "scores": [25000] * 4,
+            "doras": ["5s"],
+            "chang": 0,
+            "ju": 0,
+            "liqibang": 0,
+            "paishan": "".join(map(tid_to_mpsz, wall)),
+        }
+        actions = [
+            {"name": "NewRound", "data": new_round},
+            {"name": "AnGangAddGang", "data": {"seat": 0, "type": 3, "tiles": "9p"}},
+            _mjsoul_kokushi_ron(2, "9p", hands[2]),
+        ]
+        (kyoku,) = MjSoulReplay.from_dict({"data": [actions]}).take_kyokus()
+        (ctx,) = kyoku.take_win_result_contexts()
+        assert ctx.dora_indicators == list(kyoku.doras)
+        assert ctx.conditions.chankan
 
     def test_doras_on_kita_survive_events_round_trip_3p(self):
         paifu = _mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[])

@@ -94,23 +94,16 @@ impl Action {
     }
 }
 
-/// Seats that ron the kan (or kita) declared by `declarer`, looking at the log
-/// from `next_idx`. Dora reveals between the declaration and the win are
-/// skipped. MjSoul marks a ron on kita as zimo=true, so the winner is
-/// identified by seat rather than by the zimo flag.
+/// A replacement draw confirms all passes. An unfinished log leaves the response unknown.
 #[cfg(feature = "python")]
-fn kan_ronners(actions: &[Action], declarer: u8, next_idx: usize) -> Vec<u8> {
-    let next = actions
+fn kan_response(following: &[Action], declarer: usize) -> Option<&[HuleData]> {
+    match following
         .iter()
-        .skip(next_idx)
-        .find(|a| !matches!(a, Action::Dora { .. }));
-    match next {
-        Some(Action::Hule { hules }) => hules
-            .iter()
-            .map(|h| h.seat as u8)
-            .filter(|&s| s != declarer)
-            .collect(),
-        _ => Vec::new(),
+        .find(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)))?
+    {
+        Action::Hule { hules } => Some(hules),
+        Action::DealTile { seat, .. } if *seat == declarer => Some(&[]),
+        _ => None,
     }
 }
 
@@ -253,14 +246,17 @@ impl KyokuStepIterator {
         next_idx: usize,
         keep_winner_obs: bool,
     ) {
-        let claimers = kan_ronners(&self.actions, declarer, next_idx);
+        let Some(winners) = kan_response(&self.actions[next_idx..], declarer as usize) else {
+            return;
+        };
 
         for &i in ronners {
             // Replay emits a RON step only for the first winner.
-            let is_winner = claimers.contains(&i);
-            if is_winner && !(keep_winner_obs && claimers.first() == Some(&i)) {
-                continue;
-            }
+            let is_winner = match winners.iter().position(|h| h.seat == i as usize) {
+                Some(0) if keep_winner_obs => true,
+                Some(_) => continue,
+                None => false,
+            };
 
             let orig_phase = self.state.phase;
             let orig_active = self.state.active_players.clone();
@@ -768,14 +764,17 @@ impl KyokuStepIterator3P {
         next_idx: usize,
         keep_winner_obs: bool,
     ) {
-        let claimers = kan_ronners(&self.actions, declarer, next_idx);
+        let Some(winners) = kan_response(&self.actions[next_idx..], declarer as usize) else {
+            return;
+        };
 
         for &i in ronners {
             // Replay emits a RON step only for the first winner.
-            let is_winner = claimers.contains(&i);
-            if is_winner && !(keep_winner_obs && claimers.first() == Some(&i)) {
-                continue;
-            }
+            let is_winner = match winners.iter().position(|h| h.seat == i as usize) {
+                Some(0) if keep_winner_obs => true,
+                Some(_) => continue,
+                None => false,
+            };
 
             let orig_phase = self.state.phase;
             let orig_active = self.state.active_players.clone();
@@ -1859,10 +1858,7 @@ pub struct WinResultContextIterator {
     ippatsu: Vec<bool>,
     rinshan: Vec<bool>,
     is_first_turn: Vec<bool>,
-    last_action_was_kakan: bool,
-    kakan_tile: Option<u8>,
-    last_action_was_babei: bool,
-    ippatsu_before_babei: Vec<bool>,
+    robbed_declaration: Option<ActionType>,
     current_doras: Vec<u8>,
     _current_liqibang: u8,
     current_left_tile_count: u8,
@@ -1917,10 +1913,7 @@ impl WinResultContextIterator {
             ippatsu: vec![false; 4],
             rinshan: vec![false; 4],
             is_first_turn: vec![true; 4],
-            last_action_was_kakan: false,
-            kakan_tile: None,
-            last_action_was_babei: false,
-            ippatsu_before_babei: vec![false; 4],
+            robbed_declaration: None,
             current_doras: kyoku.doras.clone(),
             _current_liqibang: kyoku.liqibang,
             current_left_tile_count: kyoku.left_tile_count,
@@ -1980,6 +1973,11 @@ impl WinResultContextIterator {
         uras
     }
 
+    fn declaration_was_robbed(&self, declarer: usize) -> bool {
+        kan_response(&self.kyoku.actions[self.action_index..], declarer)
+            .is_some_and(|winners| winners.iter().any(|h| h.seat != declarer))
+    }
+
     pub fn do_next(&mut self) -> Option<WinResultContext> {
         if !self.pending_win_results.is_empty() {
             return Some(self.pending_win_results.remove(0));
@@ -1991,10 +1989,6 @@ impl WinResultContextIterator {
 
             if !matches!(action, Action::Hule { .. }) {
                 self.rinshan = vec![false; 4];
-                // Reset BaBei flag for non-Hule actions; ron-on-kita needs it in Hule handler
-                if !matches!(action, Action::BaBei { .. }) {
-                    self.last_action_was_babei = false;
-                }
             }
 
             match action {
@@ -2005,14 +1999,6 @@ impl WinResultContextIterator {
                     is_wliqi,
                     doras,
                 } => {
-                    if self.last_action_was_kakan {
-                        self.ippatsu = vec![false; 4];
-                        self.is_first_turn = vec![false; 4];
-                        self.last_action_was_kakan = false;
-                        self.last_action_was_babei = false;
-                        self.kakan_tile = None;
-                    }
-
                     if *is_wliqi {
                         self.wliqi[*seat] = true;
                         self.ippatsu[*seat] = true;
@@ -2046,13 +2032,6 @@ impl WinResultContextIterator {
                     doras,
                     left_tile_count,
                 } => {
-                    if self.last_action_was_kakan {
-                        self.ippatsu = vec![false; 4];
-                        self.is_first_turn = vec![false; 4];
-                        self.last_action_was_kakan = false;
-                        self.last_action_was_babei = false;
-                        self.kakan_tile = None;
-                    }
                     self.current_hands[*seat].push(*tile);
                     if let Some(c) = left_tile_count {
                         self.current_left_tile_count = *c;
@@ -2075,9 +2054,6 @@ impl WinResultContextIterator {
                     self.rinshan = vec![false; 4];
                     self.ippatsu = vec![false; 4];
                     self.is_first_turn = vec![false; 4];
-                    self.last_action_was_kakan = false;
-                    self.last_action_was_babei = false;
-                    self.kakan_tile = None;
 
                     for (i, t) in tiles.iter().enumerate() {
                         if i < froms.len() && froms[i] == *seat {
@@ -2140,7 +2116,17 @@ impl WinResultContextIterator {
                     tile_raw_id,
                     doras,
                 } => {
-                    self.rinshan = vec![false; 4];
+                    if self.declaration_was_robbed(*seat) {
+                        if *meld_type == MeldType::Ankan {
+                            // Kokushi wins before the closed kan resolves or reveals any dora.
+                            self.robbed_declaration = Some(ActionType::Ankan);
+                            continue;
+                        }
+                        self.robbed_declaration = Some(ActionType::Kakan);
+                    } else {
+                        self.ippatsu.fill(false);
+                        self.is_first_turn.fill(false);
+                    }
                     if let Some(d) = doras {
                         self.current_doras = d.clone();
                     }
@@ -2152,12 +2138,6 @@ impl WinResultContextIterator {
                     }
 
                     if *meld_type == MeldType::Ankan {
-                        self.ippatsu = vec![false; 4];
-                        self.is_first_turn = vec![false; 4];
-                        self.last_action_was_kakan = false;
-                        self.last_action_was_babei = false;
-                        self.kakan_tile = None;
-
                         let target_34 = *tile_raw_id;
                         for _ in 0..4 {
                             if let Some(pos) = self.current_hands[*seat]
@@ -2197,8 +2177,6 @@ impl WinResultContextIterator {
                             self.dora_count += 1;
                         }
                     } else {
-                        self.last_action_was_kakan = true;
-                        self.kakan_tile = Some(tiles[0]);
                         self.rinshan[*seat] = true;
                         let mut upgraded = false;
                         for m in self.melds[*seat].iter_mut() {
@@ -2228,12 +2206,12 @@ impl WinResultContextIterator {
                     self._sync_doras_with_wall();
                 }
                 Action::BaBei { seat, doras, .. } => {
-                    // Save ippatsu state before clearing — ron on kita (chankan-like)
-                    // needs the pre-BaBei ippatsu state.
-                    self.ippatsu_before_babei = self.ippatsu.clone();
-                    self.ippatsu = vec![false; 4];
+                    if self.declaration_was_robbed(*seat) {
+                        self.robbed_declaration = Some(ActionType::Kita);
+                    } else {
+                        self.ippatsu.fill(false);
+                    }
                     self.is_first_turn = vec![false; 4];
-                    self.last_action_was_babei = true;
                     // Remove a North tile (z4 = tile_34=30) from hand
                     let north_34: u8 = 30;
                     if let Some(pos) = self.current_hands[*seat]
@@ -2250,27 +2228,13 @@ impl WinResultContextIterator {
                     }
                 }
                 Action::Hule { hules } => {
+                    let robbed = self.robbed_declaration.take();
                     for hule_data in hules {
                         let seat = hule_data.seat;
                         let win_tile = hule_data.hu_tile;
 
-                        let is_zimo = hule_data.zimo;
-
-                        let mut is_chankan = false;
-                        if !is_zimo
-                            && self.last_action_was_kakan
-                            && let Some(k) = self.kakan_tile
-                            && k / 4 == win_tile / 4
-                        {
-                            is_chankan = true;
-                        }
-
-                        // For ron on BaBei (kita), use ippatsu state from before BaBei cleared it
-                        let ippatsu = if !is_zimo && self.last_action_was_babei {
-                            self.ippatsu_before_babei[seat]
-                        } else {
-                            self.ippatsu[seat]
-                        };
+                        // MjSoul can mark a ron on another player's kita as zimo.
+                        let is_zimo = hule_data.zimo && robbed.is_none();
 
                         let mut hand_136 = self.current_hands[seat].clone();
                         let melds_136 = self.melds[seat].clone();
@@ -2280,7 +2244,7 @@ impl WinResultContextIterator {
                             tsumo: is_zimo,
                             riichi: self.liqi[seat],
                             double_riichi: self.wliqi[seat],
-                            ippatsu,
+                            ippatsu: self.ippatsu[seat],
                             haitei: (self.current_left_tile_count == 0)
                                 && is_zimo
                                 && !self.rinshan[seat],
@@ -2288,7 +2252,7 @@ impl WinResultContextIterator {
                                 && !is_zimo
                                 && !self.rinshan[seat],
                             rinshan: self.rinshan[seat],
-                            chankan: is_chankan,
+                            chankan: matches!(robbed, Some(ActionType::Ankan | ActionType::Kakan)),
                             tsumo_first_turn: self.is_first_turn[seat] && is_zimo,
                             player_wind: (((seat + num_players - self.kyoku.ju as usize)
                                 % num_players) as u8)
