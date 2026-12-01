@@ -110,6 +110,8 @@ pub enum RawAction {
         #[serde(rename = "type")]
         meld_type: u64,
         tiles: String,
+        #[serde(default)]
+        doras: Vec<String>,
     },
     #[serde(rename = "Hule")]
     Hule { hules: Vec<HuleDataRaw> },
@@ -624,6 +626,7 @@ impl MjSoulReplay {
                 seat,
                 meld_type,
                 tiles,
+                doras,
             } => {
                 let m_type = if meld_type == 3 {
                     MeldType::Ankan
@@ -636,7 +639,16 @@ impl MjSoulReplay {
                     meld_type: m_type,
                     tiles: vec![TileConverter::parse_tile_136(&tiles)],
                     tile_raw_id,
-                    doras: None, // Will be updated by Dora action or DealTile
+                    doras: if doras.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            doras
+                                .iter()
+                                .map(|v| TileConverter::parse_tile_136(v))
+                                .collect(),
+                        )
+                    },
                 }
             }
             RawAction::Hule { hules } => {

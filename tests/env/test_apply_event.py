@@ -1302,6 +1302,66 @@ def _mjsoul_kita_kyoku(kita_doras: list[str], draw_doras: list[str]) -> dict:
     return {"data": [actions]}
 
 
+def _mjsoul_kita_ron_kyoku() -> dict:
+    """Same deal, but P1 rons the kita, which also reveals a kan dora."""
+    paifu = _mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[])
+    actions = paifu["data"][0][:2]
+    hule = {
+        "seat": 1,
+        "hu_tile": "4z",
+        "zimo": False,
+        "hand": actions[0]["data"]["tiles1"],
+        "count": 13,
+        "fu": 30,
+        "fans": [{"id": 42, "val": 13}],
+        "yiman": True,
+        "point_rong": 32000,
+        "point_zimo_qin": 0,
+        "point_zimo_xian": 0,
+    }
+    actions.append({"name": "Hule", "data": {"hules": [hule]}})
+    return {"data": [actions]}
+
+
+def _mjsoul_kakan_after_daiminkan_kyoku() -> dict:
+    """4p MjSoul-format kyoku: P1 pons 9p, calls a daiminkan, then adds the last 9p.
+
+    The kakan reveals the daiminkan's dora. P2 waits on 6p/9p without a yaku,
+    so it can only win by robbing the kan, and declines.
+    """
+    new_round = {
+        "scores": [25000, 25000, 25000, 25000],
+        "doras": ["9m"],
+        "tiles0": ["9p", "1p", "1p", "2z", "2z", "3z", "3z", "4z", "4z", "7z", "7z", "1s", "1s", "9s"],
+        "tiles1": ["9p", "9p", "5z", "5z", "5z", "2s", "3s", "4s", "6m", "7m", "8m", "2p", "3p"],
+        "tiles2": ["1m", "2m", "3m", "4s", "5s", "6s", "7s", "8s", "9s", "7p", "8p", "1z", "1z"],
+        "tiles3": ["5z", "2m", "2m", "3m", "3m", "4m", "4m", "5m", "5m", "6p", "6p", "5p", "5p"],
+        "chang": 0,
+        "ju": 0,
+        "ben": 0,
+        "liqibang": 0,
+        "left_tile_count": 69,
+    }
+    pon = {"seat": 1, "type": 1, "tiles": ["9p", "9p", "9p"], "froms": [1, 1, 0]}
+    daiminkan = {"seat": 1, "type": 2, "tiles": ["5z", "5z", "5z", "5z"], "froms": [1, 1, 1, 3]}
+    actions = [
+        {"name": "NewRound", "data": new_round},
+        {"name": "DiscardTile", "data": {"seat": 0, "tile": "9p"}},
+        {"name": "ChiPengGang", "data": pon},
+        {"name": "DiscardTile", "data": {"seat": 1, "tile": "2p"}},
+        {"name": "DealTile", "data": {"seat": 2, "tile": "6z"}},
+        {"name": "DiscardTile", "data": {"seat": 2, "tile": "6z"}},
+        {"name": "DealTile", "data": {"seat": 3, "tile": "6z"}},
+        {"name": "DiscardTile", "data": {"seat": 3, "tile": "5z"}},
+        {"name": "ChiPengGang", "data": daiminkan},
+        {"name": "DealTile", "data": {"seat": 1, "tile": "9p"}},
+        {"name": "AnGangAddGang", "data": {"seat": 1, "type": 2, "tiles": "9p", "doras": ["9m", "1s"]}},
+        {"name": "DealTile", "data": {"seat": 1, "tile": "3z", "doras": ["9m", "1s"]}},
+        {"name": "DiscardTile", "data": {"seat": 1, "tile": "3z", "doras": ["9m", "1s", "2s"]}},
+    ]
+    return {"data": [actions]}
+
+
 class TestMjSoulReplayDoras:
     """MjSoul records attach the dora indicators to the action that reveals them."""
 
@@ -1329,3 +1389,20 @@ class TestMjSoulReplayDoras:
             (1, ActionType.PASS, 1),
             (0, ActionType.DISCARD, 2),
         ]
+
+    def test_doras_on_kakan_are_visible_to_chankan_responders(self):
+        steps = self._dora_counts(_mjsoul_kakan_after_daiminkan_kyoku())
+        kakan = steps.index((1, ActionType.KAKAN, 1))
+        assert steps[kakan + 1] == (2, ActionType.PASS, 2)
+
+    def test_doras_on_kita_reach_the_win_calculation_3p(self):
+        replay = MjSoulReplay.from_dict(_mjsoul_kita_ron_kyoku())
+        (kyoku,) = replay.take_kyokus()
+        (ctx,) = kyoku.take_win_result_contexts()
+        assert len(ctx.dora_indicators) == 2
+
+    def test_doras_on_kita_survive_events_round_trip_3p(self):
+        paifu = _mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[])
+        (kyoku,) = MjSoulReplay.from_dict(paifu).take_kyokus()
+        exported = {"data": [kyoku.events()]}
+        assert self._dora_counts(exported) == self._dora_counts(paifu)

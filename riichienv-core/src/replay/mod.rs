@@ -1748,10 +1748,15 @@ impl LogKyoku {
                     a_event.set_item("name", "Dora")?;
                     a_data.set_item("dora_marker", TileConverter::to_string(*dora_marker))?;
                 }
-                Action::BaBei { seat, moqie, .. } => {
+                Action::BaBei { seat, moqie, doras } => {
                     a_event.set_item("name", "BaBei")?;
                     a_data.set_item("seat", seat)?;
                     a_data.set_item("moqie", moqie)?;
+                    if let Some(d) = doras {
+                        let d_list =
+                            PyList::new(py, d.iter().map(|t| TileConverter::to_string(*t)))?;
+                        a_data.set_item("doras", d_list)?;
+                    }
                 }
                 Action::NoTile => {
                     a_event.set_item("name", "NoTile")?;
@@ -2250,7 +2255,7 @@ impl WinResultContextIterator {
                     }
                     self._sync_doras_with_wall();
                 }
-                Action::BaBei { seat, .. } => {
+                Action::BaBei { seat, doras, .. } => {
                     // Save ippatsu state before clearing — ron on kita (chankan-like)
                     // needs the pre-BaBei ippatsu state.
                     self.ippatsu_before_babei = self.ippatsu.clone();
@@ -2267,6 +2272,10 @@ impl WinResultContextIterator {
                     }
                     self.kita_counts[*seat] += 1;
                     self.rinshan[*seat] = true;
+                    if let Some(d) = doras {
+                        self.current_doras = d.clone();
+                        self._sync_doras_with_wall();
+                    }
                 }
                 Action::Hule { hules } => {
                     for hule_data in hules {
