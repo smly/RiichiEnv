@@ -135,12 +135,16 @@ impl KyokuStepIterator {
             if i == discarder {
                 continue;
             }
+            let (claim_actions, missed) =
+                self.state._get_claim_actions_for_player(i, discarder, tile);
+            // A completed shape without a yaku causes temporary furiten even
+            // though Ron is not offered, as in live play.
+            if missed {
+                self.state.players[i as usize].missed_agari_doujun = true;
+            }
             if claimers.contains(&i) {
                 continue;
             }
-
-            let (claim_actions, _missed) =
-                self.state._get_claim_actions_for_player(i, discarder, tile);
             if claim_actions.is_empty() {
                 continue;
             }
@@ -194,12 +198,22 @@ impl KyokuStepIterator {
             _ => Vec::new(),
         }
     }
-    /// After a kan (or kita) declaration is applied, queue a pass observation
-    /// for every player who could have ronned it but didn't. This mirrors the
-    /// chankan response window of live play, including the furiten that
-    /// passing on a win causes.
-    fn _collect_kan_pass_observations(&mut self, declarer: u8, tile: u8, ronners: &[u8]) {
-        let claimers = self._peek_next_kan_ronners(declarer);
+    /// Queue a pass observation for every player who could have ronned a kan
+    /// (or kita) declaration but didn't. This mirrors the chankan response
+    /// window of live play, including the furiten that passing on a win
+    /// causes.
+    ///
+    /// `next_idx` is the index of the first log action after the declaration.
+    /// Kakan and kita are applied before the window opens; ankan is not, so
+    /// for ankan this must be called before the declaration is applied.
+    fn _collect_kan_pass_observations(
+        &mut self,
+        declarer: u8,
+        tile: u8,
+        ronners: &[u8],
+        next_idx: usize,
+    ) {
+        let claimers = self._peek_next_kan_ronners(declarer, next_idx);
 
         for &i in ronners {
             if claimers.contains(&i) {
@@ -209,6 +223,7 @@ impl KyokuStepIterator {
             let orig_phase = self.state.phase;
             let orig_active = self.state.active_players.clone();
             let orig_claims = self.state.current_claims.clone();
+            let orig_last_discard = self.state.last_discard;
 
             self.state.phase = crate::action::Phase::WaitResponse;
             self.state.active_players = vec![i];
@@ -217,12 +232,14 @@ impl KyokuStepIterator {
                 i,
                 vec![EnvAction::new(ActionType::Ron, Some(tile), vec![], Some(i))],
             );
+            self.state.last_discard = Some((declarer, tile));
 
             let obs = self.state.get_observation(i);
 
             self.state.phase = orig_phase;
             self.state.active_players = orig_active;
             self.state.current_claims = orig_claims;
+            self.state.last_discard = orig_last_discard;
 
             self.pending_pass_obs.push((i, obs));
 
@@ -234,20 +251,33 @@ impl KyokuStepIterator {
         }
     }
 
-    /// Seats that ron the kan (or kita) just declared by `declarer`.
-    /// MjSoul marks a ron on kita as zimo=true, so the winner is identified
-    /// by seat rather than by the zimo flag.
-    fn _peek_next_kan_ronners(&self, declarer: u8) -> Vec<u8> {
-        if self.idx >= self.actions.len() {
-            return Vec::new();
-        }
-        match &self.actions[self.idx] {
-            Action::Hule { hules } => hules
+    /// Seats that ron the kan (or kita) declared by `declarer`, looking at
+    /// the log from `next_idx`. Dora reveals between the declaration and the
+    /// win are skipped. MjSoul marks a ron on kita as zimo=true, so the winner
+    /// is identified by seat rather than by the zimo flag.
+    fn _peek_next_kan_ronners(&self, declarer: u8, next_idx: usize) -> Vec<u8> {
+        let next = self
+            .actions
+            .iter()
+            .skip(next_idx)
+            .find(|a| !matches!(a, Action::Dora { .. }));
+        match next {
+            Some(Action::Hule { hules }) => hules
                 .iter()
                 .map(|h| h.seat as u8)
                 .filter(|&s| s != declarer)
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// Apply the dora reveals that directly follow a kakan or kita in the
+    /// log. Live play reveals kan doras pending from earlier kans before the
+    /// response window opens, so they must be visible to the responders.
+    fn _apply_following_doras(&mut self) {
+        while let Some(action @ Action::Dora { .. }) = self.actions.get(self.idx) {
+            self.state.apply_log_action(action);
+            self.idx += 1;
         }
     }
 }
@@ -518,17 +548,25 @@ impl KyokuStepIterator {
                         &format!("{:?}", action),
                     )?;
 
-                    slf.state.apply_log_action(action);
-                    slf.idx += 1;
                     // Collect pass observations for players who could have
                     // ronned this kan (chankan / kokushi on ankan) but didn't.
-                    if let Some(ron_tile) = env_action.tile {
-                        let ronners = slf.state._kan_ron_candidates(
-                            pid,
-                            ron_tile,
-                            atype == crate::action::ActionType::Ankan,
-                        );
-                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners);
+                    // Live play opens the window before an ankan is applied,
+                    // but after a kakan (and its pending doras) is applied.
+                    let is_ankan = atype == crate::action::ActionType::Ankan;
+                    if is_ankan && let Some(ron_tile) = env_action.tile {
+                        let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
+                        let next_idx = slf.idx + 1;
+                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx);
+                    }
+
+                    slf.state.apply_log_action(action);
+                    slf.idx += 1;
+
+                    if !is_ankan && let Some(ron_tile) = env_action.tile {
+                        slf._apply_following_doras();
+                        let ronners = slf.state._kan_ron_candidates(pid, ron_tile, false);
+                        let next_idx = slf.idx;
+                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx);
                     }
 
                     if let Some(target) = slf.filter_seat {
@@ -614,12 +652,16 @@ impl KyokuStepIterator3P {
             if i == discarder {
                 continue;
             }
+            let (claim_actions, missed) =
+                self.state._get_claim_actions_for_player(i, discarder, tile);
+            // A completed shape without a yaku causes temporary furiten even
+            // though Ron is not offered, as in live play.
+            if missed {
+                self.state.players[i as usize].missed_agari_doujun = true;
+            }
             if claimers.contains(&i) {
                 continue;
             }
-
-            let (claim_actions, _missed) =
-                self.state._get_claim_actions_for_player(i, discarder, tile);
             if claim_actions.is_empty() {
                 continue;
             }
@@ -675,12 +717,22 @@ impl KyokuStepIterator3P {
             _ => Vec::new(),
         }
     }
-    /// After a kan (or kita) declaration is applied, queue a pass observation
-    /// for every player who could have ronned it but didn't. This mirrors the
-    /// chankan response window of live play, including the furiten that
-    /// passing on a win causes.
-    fn _collect_kan_pass_observations(&mut self, declarer: u8, tile: u8, ronners: &[u8]) {
-        let claimers = self._peek_next_kan_ronners(declarer);
+    /// Queue a pass observation for every player who could have ronned a kan
+    /// (or kita) declaration but didn't. This mirrors the chankan response
+    /// window of live play, including the furiten that passing on a win
+    /// causes.
+    ///
+    /// `next_idx` is the index of the first log action after the declaration.
+    /// Kakan and kita are applied before the window opens; ankan is not, so
+    /// for ankan this must be called before the declaration is applied.
+    fn _collect_kan_pass_observations(
+        &mut self,
+        declarer: u8,
+        tile: u8,
+        ronners: &[u8],
+        next_idx: usize,
+    ) {
+        let claimers = self._peek_next_kan_ronners(declarer, next_idx);
 
         for &i in ronners {
             if claimers.contains(&i) {
@@ -690,6 +742,7 @@ impl KyokuStepIterator3P {
             let orig_phase = self.state.phase;
             let orig_active = self.state.active_players.clone();
             let orig_claims = self.state.current_claims.clone();
+            let orig_last_discard = self.state.last_discard;
 
             self.state.phase = crate::action::Phase::WaitResponse;
             self.state.active_players = vec![i];
@@ -698,12 +751,14 @@ impl KyokuStepIterator3P {
                 i,
                 vec![EnvAction::new(ActionType::Ron, Some(tile), vec![], Some(i))],
             );
+            self.state.last_discard = Some((declarer, tile));
 
             let obs = self.state.get_observation(i);
 
             self.state.phase = orig_phase;
             self.state.active_players = orig_active;
             self.state.current_claims = orig_claims;
+            self.state.last_discard = orig_last_discard;
 
             self.pending_pass_obs.push((i, obs));
 
@@ -715,20 +770,33 @@ impl KyokuStepIterator3P {
         }
     }
 
-    /// Seats that ron the kan (or kita) just declared by `declarer`.
-    /// MjSoul marks a ron on kita as zimo=true, so the winner is identified
-    /// by seat rather than by the zimo flag.
-    fn _peek_next_kan_ronners(&self, declarer: u8) -> Vec<u8> {
-        if self.idx >= self.actions.len() {
-            return Vec::new();
-        }
-        match &self.actions[self.idx] {
-            Action::Hule { hules } => hules
+    /// Seats that ron the kan (or kita) declared by `declarer`, looking at
+    /// the log from `next_idx`. Dora reveals between the declaration and the
+    /// win are skipped. MjSoul marks a ron on kita as zimo=true, so the winner
+    /// is identified by seat rather than by the zimo flag.
+    fn _peek_next_kan_ronners(&self, declarer: u8, next_idx: usize) -> Vec<u8> {
+        let next = self
+            .actions
+            .iter()
+            .skip(next_idx)
+            .find(|a| !matches!(a, Action::Dora { .. }));
+        match next {
+            Some(Action::Hule { hules }) => hules
                 .iter()
                 .map(|h| h.seat as u8)
                 .filter(|&s| s != declarer)
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// Apply the dora reveals that directly follow a kakan or kita in the
+    /// log. Live play reveals kan doras pending from earlier kans before the
+    /// response window opens, so they must be visible to the responders.
+    fn _apply_following_doras(&mut self) {
+        while let Some(action @ Action::Dora { .. }) = self.actions.get(self.idx) {
+            self.state.apply_log_action(action);
+            self.idx += 1;
         }
     }
 }
@@ -858,8 +926,10 @@ impl KyokuStepIterator3P {
                     // Collect pass observations for players who could have
                     // ronned this kita but didn't.
                     if let Some((_, kita_tile)) = slf.state.last_discard {
+                        slf._apply_following_doras();
                         let (ronners, shape_only) = slf.state._kita_ron_candidates(pid, kita_tile);
-                        slf._collect_kan_pass_observations(pid, kita_tile, &ronners);
+                        let next_idx = slf.idx;
+                        slf._collect_kan_pass_observations(pid, kita_tile, &ronners, next_idx);
                         // A completed shape without a yaku still causes
                         // temporary furiten, as in live play.
                         for &i in &shape_only {
@@ -1061,17 +1131,25 @@ impl KyokuStepIterator3P {
                         &format!("{:?}", action),
                     )?;
 
-                    slf.state.apply_log_action(action);
-                    slf.idx += 1;
                     // Collect pass observations for players who could have
                     // ronned this kan (chankan / kokushi on ankan) but didn't.
-                    if let Some(ron_tile) = env_action.tile {
-                        let ronners = slf.state._kan_ron_candidates(
-                            pid,
-                            ron_tile,
-                            atype == crate::action::ActionType::Ankan,
-                        );
-                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners);
+                    // Live play opens the window before an ankan is applied,
+                    // but after a kakan (and its pending doras) is applied.
+                    let is_ankan = atype == crate::action::ActionType::Ankan;
+                    if is_ankan && let Some(ron_tile) = env_action.tile {
+                        let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
+                        let next_idx = slf.idx + 1;
+                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx);
+                    }
+
+                    slf.state.apply_log_action(action);
+                    slf.idx += 1;
+
+                    if !is_ankan && let Some(ron_tile) = env_action.tile {
+                        slf._apply_following_doras();
+                        let ronners = slf.state._kan_ron_candidates(pid, ron_tile, false);
+                        let next_idx = slf.idx;
+                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx);
                     }
 
                     let env_action_3p = Action3P::from_action(env_action);
