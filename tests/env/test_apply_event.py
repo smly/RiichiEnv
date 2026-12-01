@@ -629,6 +629,30 @@ class TestReplayFuriten:
             os.unlink(path)
 
 
+def _window_actions(path: str, rule: str, window: ActionType) -> list[tuple[int, ActionType, bool]]:
+    """(seat, action type, RON was legal) for every step after the first `window` action."""
+    replay = MjaiReplay.from_jsonl(path, rule=rule)
+    result = []
+    for kyoku in replay.take_kyokus():
+        opened = False
+        for pid, obs, action in kyoku.steps(seat=None, skip_single_action=False):
+            if opened:
+                types = {a.action_type for a in obs.legal_actions()}
+                result.append((pid, action.action_type, ActionType.RON in types))
+            elif action.action_type == window:
+                opened = True
+    return result
+
+
+def _assert_ron_window(window, candidates, winners):
+    passes = [(s, ron) for s, a, ron in window if a == ActionType.PASS]
+    rons = [s for s, a, _ in window if a == ActionType.RON]
+    assert sorted(passes) == [(s, True) for s in candidates if s not in winners]
+    # Replay emits a RON step only for the first winner of a multiple ron.
+    assert rons == [winners[0]]
+    assert len(window) == len(passes) + len(rons)
+
+
 def _pass_decisions(path: str, rule: str, seat: int) -> list[tuple[ActionType, bool]]:
     """For each PASS decision of `seat`, return (preceding action type, RON was legal)."""
     replay = MjaiReplay.from_jsonl(path, rule=rule)
@@ -654,7 +678,17 @@ _CHANKAN_TEHAIS_JSON = (
 )
 
 
-def _chankan_prefix(p2_riichi: bool) -> list[str]:
+# Same deal, but P3 is also tenpai on 4p/7p (tanyao), so P0's kakan opens a
+# chankan window for both P2 and P3.
+_CHANKAN_DOUBLE_TEHAIS_JSON = (
+    '["4p","4p","1m","9m","1s","9s","1p","9p","1z","2z","3z","4z","5z"],'
+    '["1m","2m","4m","5m","7m","8m","1s","2s","4s","5s","7s","8s","3z"],'
+    '["2m","3m","4m","3s","4s","5s","6s","7s","8s","5p","2p","2p","1z"],'
+    '["2m","3m","4m","5m","6m","7m","2s","3s","4s","5p","6p","8s","8s"]'
+)
+
+
+def _chankan_prefix(p2_riichi: bool, tehais: str = _CHANKAN_TEHAIS_JSON) -> list[str]:
     p2_turn = ['{"type":"tsumo","actor":2,"pai":"6p"}']
     if p2_riichi:
         p2_turn += [
@@ -668,7 +702,7 @@ def _chankan_prefix(p2_riichi: bool) -> list[str]:
         '{"type":"start_game"}',
         '{"type":"start_kyoku","bakaze":"E","kyoku":1,"honba":0,"kyoutaku":0,'
         '"oya":0,"scores":[25000,25000,25000,25000],"dora_marker":"9m",'
-        '"tehais":[' + _CHANKAN_TEHAIS_JSON + "]}",
+        '"tehais":[' + tehais + "]}",
         '{"type":"tsumo","actor":0,"pai":"6z"}',
         '{"type":"dahai","actor":0,"pai":"6z","tsumogiri":true}',
         '{"type":"tsumo","actor":1,"pai":"4p"}',
@@ -749,6 +783,56 @@ class TestReplayChankanPass:
             os.unlink(path)
         assert p2_actions[-1] == ActionType.RON
         assert ActionType.PASS not in p2_actions
+
+    @pytest.mark.parametrize(
+        "winners",
+        [(2,), (3,), (2, 3)],
+        ids=["p2_rons_p3_passes", "p3_rons_p2_passes", "double_ron"],
+    )
+    def test_chankan_double_ron_window_passes_only_for_decliners(self, winners):
+        lines = _chankan_prefix(p2_riichi=False, tehais=_CHANKAN_DOUBLE_TEHAIS_JSON)
+        lines += [f'{{"type":"hora","actor":{w},"target":0,"pai":"4p"}}' for w in winners]
+        lines += ['{"type":"end_kyoku"}', '{"type":"end_game"}']
+        path = _write_jsonl(lines)
+        try:
+            window = _window_actions(path, "tenhou", ActionType.KAKAN)
+        finally:
+            os.unlink(path)
+        # Both P2 and P3 can ron the kakan. Whoever declined gets exactly one
+        # RON/PASS decision; a winner never gets a synthetic pass.
+        _assert_ron_window(window, candidates=(2, 3), winners=winners)
+
+    @pytest.mark.parametrize(
+        "winners",
+        [(0,), (2,), (0, 2)],
+        ids=["p0_rons_p2_passes", "p2_rons_p0_passes", "double_ron"],
+    )
+    def test_kita_double_ron_window_passes_only_for_decliners_3p(self, winners):
+        lines = [
+            '{"type":"start_game"}',
+            '{"type":"start_kyoku","bakaze":"E","kyoku":1,"honba":0,"kyoutaku":0,'
+            '"oya":0,"scores":[35000,35000,35000],"dora_marker":"1s",'
+            '"tehais":['
+            # P0: 4z tanki (ittsu, honitsu, double east)
+            '["1s","2s","3s","4s","5s","6s","7s","8s","9s","1z","1z","1z","4z"],'
+            '["4z","4z","1s","2s","3s","4s","5s","6s","7s","8s","9s","3z","3z"],'
+            # P2: 4z tanki (haku, ittsu, honitsu)
+            '["5z","5z","5z","1p","2p","3p","4p","5p","6p","7p","8p","9p","4z"]'
+            "]}",
+            '{"type":"tsumo","actor":0,"pai":"6z"}',
+            '{"type":"dahai","actor":0,"pai":"6z","tsumogiri":true}',
+            # P1 declares kita — both P0 and P2 can ron it
+            '{"type":"tsumo","actor":1,"pai":"7z"}',
+            '{"type":"kita","actor":1,"pai":"4z"}',
+        ]
+        lines += [f'{{"type":"hora","actor":{w},"target":1,"pai":"4z"}}' for w in winners]
+        lines += ['{"type":"end_kyoku"}', '{"type":"end_game"}']
+        path = _write_jsonl(lines)
+        try:
+            window = _window_actions(path, "mjsoul", ActionType.KITA)
+        finally:
+            os.unlink(path)
+        _assert_ron_window(window, candidates=(0, 2), winners=winners)
 
     def test_kita_pass_is_a_decision_and_sets_doujun_furiten_3p(self):
         lines = [
