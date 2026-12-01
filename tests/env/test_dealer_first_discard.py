@@ -137,17 +137,13 @@ def test_initial_discard_convention_is_configurable(players, forced):
 
 
 @pytest.mark.parametrize("preset", ["mjsoul", "tenhou"])
-def test_initial_discard_sequence_candidates_match_metadata(preset):
-    # Use the representative red tile ID so candidate lookup is unambiguous.
+def test_initial_discard_metadata_survives_serialization(preset):
     env, observations = setup_env(4, 0, preset, drawn=52)
     obs = observations[0]
     restored = Observation.deserialize_from_base64(obs.serialize_to_base64())
     for view in (obs, restored):
         assert view.drawn_tile == 52
         assert view.forced_tedashi is (preset == "mjsoul")
-        candidates = list(memoryview(view.encode_seq_candidates()).cast("H"))
-        moqie = 0 if preset == "mjsoul" else 1
-        assert [10, moqie, 2, 3] in [candidates[i : i + 4] for i in range(0, len(candidates), 4)]
 
 
 @pytest.mark.parametrize("players", [3, 4])

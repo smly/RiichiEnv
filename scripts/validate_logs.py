@@ -96,23 +96,6 @@ def validate_obs_encoding_4p(obs: Observation) -> None:
     feat = np.frombuffer(obs.encode_extended(), dtype=np.float32).reshape(215, 34)
     _check_finite(feat, "extended")
 
-    # Sequence encodings (variable-length)
-    feat = np.frombuffer(obs.encode_seq_sparse(), dtype=np.uint16)
-    assert len(feat) <= 25, f"Seq sparse too long: {len(feat)}"
-
-    feat = np.frombuffer(obs.encode_seq_numeric(), dtype=np.float32).reshape((12,))
-    _check_finite(feat, "seq_numeric")
-
-    feat = np.frombuffer(obs.encode_seq_progression(), dtype=np.uint16)
-    assert feat.size % 5 == 0, f"Seq progression size {feat.size} not divisible by 5"
-    if feat.size > 0:
-        feat = feat.reshape(-1, 5)
-
-    feat = np.frombuffer(obs.encode_seq_candidates(), dtype=np.uint16)
-    assert feat.size % 4 == 0, f"Seq candidates size {feat.size} not divisible by 4"
-    if feat.size > 0:
-        feat = feat.reshape(-1, 4)
-
 
 def validate_obs_encoding_3p(obs: Observation3P) -> None:
     """Validate all encode_* methods on a 3-player Observation3P."""

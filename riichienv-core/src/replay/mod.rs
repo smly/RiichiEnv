@@ -687,12 +687,6 @@ impl KyokuStepIterator {
                     let is_ankan = atype == crate::action::ActionType::Ankan;
                     if is_ankan && let Some(ron_tile) = env_action.tile {
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
-                        if !ronners.is_empty() {
-                            // Live play logs the declaration before the
-                            // window opens, so responders see it in history.
-                            slf.state._push_kan_progression(*seat, *meld_type, tiles);
-                            slf.state.kan_progression_recorded = true;
-                        }
                         let next_idx = slf.idx + 1;
                         slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx, true);
                     }
@@ -1691,7 +1685,6 @@ impl LogKyoku {
                 }
             }
 
-            state.enable_seq_caching = true;
             let iter = KyokuStepIterator {
                 state,
                 actions: self.actions.clone(),

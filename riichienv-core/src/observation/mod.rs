@@ -6,8 +6,6 @@ pub(crate) mod helpers;
 pub(crate) mod mjai_select;
 #[cfg(feature = "python")]
 mod python;
-#[cfg(feature = "python")]
-pub(crate) mod sequence_features;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
@@ -33,12 +31,6 @@ pub struct Observation {
     pub(crate) _legal_actions: Vec<Action>,
 
     pub(crate) events: Vec<String>,
-
-    /// Pre-computed progression tuples (set by GameState for O(1) access).
-    /// When Some, encode_seq_progression() returns this directly.
-    #[serde(skip)]
-    #[cfg_attr(not(feature = "python"), allow(dead_code))]
-    pub(crate) cached_progression: Option<Vec<[u16; 5]>>,
 
     pub honba: u8,
     pub riichi_sticks: u32,
@@ -101,7 +93,6 @@ impl Observation {
             riichi_declared,
             _legal_actions: legal_actions,
             events,
-            cached_progression: None,
             honba,
             riichi_sticks,
             round_wind,

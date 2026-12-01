@@ -1013,13 +1013,6 @@ def _decision(obs, action) -> tuple:
     return (action.action_type, legal, tuple(len(m) for m in obs.melds), len(obs.dora_indicators))
 
 
-def _response_history(obs, action) -> tuple:
-    """Action history a seat saw when answering another player's tile."""
-    if not any(a.action_type == ActionType.PASS for a in obs.legal_actions()):
-        return (action.action_type, None)
-    return (action.action_type, obs.encode_seq_progression())
-
-
 def _offered_claims(obs, action) -> tuple | None:
     """Compare the called tile and the tiles from hand, preserving red fives."""
     legal = obs.legal_actions()
@@ -1248,33 +1241,6 @@ class TestReplayMatchesLivePlay:
         assert live[2] == [(ActionType.PASS, *window)]
         assert live[3] == [(ActionType.RON, *window)]
         assert _replay_decisions(log, "mjsoul") == live
-
-    def test_ankan_kokushi_window_history_includes_the_ankan(self):
-        kokushi = ["1m", "9m", "1p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z"]
-        hands = [
-            ["9p", "9p", "9p", "2m", "3m", "4m", "6m", "7m", "8m", "2s", "3s", "4s", "6s"],
-            ["2m", "3m", "4m", "6m", "7m", "8m", "2s", "3s", "4s", "6s", "7s", "8s", "2p"],
-            kokushi + ["1m"],
-            kokushi + ["9m"],
-        ]
-        # P0 draws the last 9p and declares ankan. P2 declines, P3 rons.
-        wall = _build_wall(hands, ["9p"], dead_wall=["5p", "5p", "6p", "6p"], indicator="5s")
-        env = RiichiEnv("4p-red-single", rule=GameRule.default_mjsoul(), seed=42)
-        policy = _scripted_policy(caller=0, call_types={ActionType.ANKAN}, ronner=3, ron_on_offer=1)
-        live, log = _play_live(env, wall, policy, key=_response_history)
-
-        replayed = _replay_decisions(log, "mjsoul", key=_response_history)
-
-        # Both responders see the declared ankan in their action history.
-        # Live play also records the start of the round, replay does not, so
-        # that leading entry (5 uint16 values) is left out of the comparison.
-        entry_size = 10
-        for seat, action_type in ((2, ActionType.PASS), (3, ActionType.RON)):
-            ((live_action, live_history),) = live[seat]
-            ((replay_action, replay_history),) = replayed[seat]
-            assert live_action == replay_action == action_type
-            assert len(replay_history) == entry_size
-            assert replay_history == live_history[entry_size:]
 
     def test_ankan_kokushi_ron_with_another_pass_matches_live_play_3p(self):
         kokushi = ["1m", "9m", "1p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z"]
