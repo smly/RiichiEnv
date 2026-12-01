@@ -243,10 +243,10 @@ impl GameState3P {
             ActionType::Ron | ActionType::Chi | ActionType::Pon | ActionType::Daiminkan => {
                 self.phase = Phase::WaitResponse;
                 self.active_players = vec![pid];
-                self.current_claims
-                    .entry(pid)
-                    .or_default()
-                    .push(env_action.clone());
+                let claims = self.current_claims.entry(pid).or_default();
+                if !claims.contains(env_action) {
+                    claims.push(env_action.clone());
+                }
             }
             _ => {}
         }

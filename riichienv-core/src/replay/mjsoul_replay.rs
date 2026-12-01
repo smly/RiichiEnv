@@ -439,6 +439,56 @@ impl MjSoulReplay {
     }
 }
 
+/// A mixed-format record can repeat a reveal as both a Dora event and an
+/// action's cumulative list. Match only newly revealed positions: the same
+/// tile kind can legitimately appear on several indicators.
+#[cfg(feature = "python")]
+fn reconcile_dora_events(actions: &mut Vec<Action>, mut visible: usize) -> Option<Arc<[Action]>> {
+    let mut newly_revealed: &[u8] = &[];
+    let mut duplicates = Vec::new();
+    for (i, action) in actions.iter().enumerate() {
+        match action {
+            Action::Other(_) => {}
+            Action::Dora { dora_marker } => {
+                if let Some(pos) = newly_revealed.iter().position(|t| t == dora_marker) {
+                    newly_revealed = &newly_revealed[pos + 1..];
+                    duplicates.push(i);
+                    continue;
+                }
+                newly_revealed = &[];
+                // Open kan doras may also be logged immediately before the discard.
+                let next = actions[i + 1..]
+                    .iter()
+                    .find(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)));
+                if let Some(Action::DiscardTile {
+                    doras: Some(doras), ..
+                }) = next
+                    && let Some(pos) = doras
+                        .get(visible..)
+                        .and_then(|added| added.iter().position(|t| t == dora_marker))
+                {
+                    visible += pos;
+                    duplicates.push(i);
+                }
+                visible += 1;
+            }
+            _ => {
+                let snapshot = action.revealed_doras().unwrap_or_default();
+                newly_revealed = snapshot.get(visible..).unwrap_or_default();
+                visible = visible.max(snapshot.len());
+            }
+        }
+    }
+    if duplicates.is_empty() {
+        return None;
+    }
+    let recorded = Arc::from(actions.clone());
+    for i in duplicates.into_iter().rev() {
+        actions.remove(i);
+    }
+    Some(recorded)
+}
+
 #[cfg(feature = "python")]
 impl MjSoulReplay {
     fn kyoku_from_raw_actions(raw_actions: Vec<RawAction>) -> LogKyoku {
@@ -517,6 +567,8 @@ impl MjSoulReplay {
             actions.push(Self::parse_raw_action(ma));
         }
 
+        let recorded_actions = reconcile_dora_events(&mut actions, doras.len());
+
         let end_scores = scores.clone();
 
         let mut wliqi = vec![false; 4];
@@ -542,6 +594,7 @@ impl MjSoulReplay {
             wliqi,
             paishan,
             actions: Arc::from(actions),
+            recorded_actions,
             rule: crate::rule::GameRule::default_mjsoul(),
             game_end_scores: None,
         }

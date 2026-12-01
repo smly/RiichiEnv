@@ -17,6 +17,8 @@ use crate::action::Action3P;
 use crate::action::ActionType;
 #[cfg(feature = "python")]
 use crate::hand_evaluator::HandEvaluator;
+#[cfg(feature = "python")]
+use crate::hand_evaluator_3p::HandEvaluator3P;
 use crate::types::MeldType;
 #[cfg(feature = "python")]
 use crate::types::WinResult;
@@ -120,27 +122,31 @@ fn discard_before(actions: &[Action], idx: usize) -> Option<(u8, u8)> {
     }
 }
 
-/// Whether `candidate`, a claim offered on a discard, is the call `taken` in
-/// the log. Logs do not track tile copies, so only kinds and red fives are
-/// compared. A logged call lists every tile of the meld.
+#[cfg(feature = "python")]
+fn logged_call(seat: usize, meld: MeldType, tiles: &[u8], froms: &[usize]) -> EnvAction {
+    let action_type = match meld {
+        MeldType::Pon => ActionType::Pon,
+        MeldType::Daiminkan => ActionType::Daiminkan,
+        _ => ActionType::Chi,
+    };
+    let called = froms.iter().position(|&from| from != seat).unwrap_or(0);
+    let mut consumed = tiles.to_vec();
+    let tile = (called < consumed.len()).then(|| consumed.remove(called));
+    EnvAction::new(action_type, tile, consumed, Some(seat as u8))
+}
+
+/// Actions store consumed tiles in sorted order. Logs distinguish red fives
+/// but cannot identify the physical copy of an ordinary tile.
 #[cfg(feature = "python")]
 fn is_taken_claim(candidate: &EnvAction, taken: &EnvAction) -> bool {
-    if candidate.action_type != taken.action_type {
-        return false;
-    }
-    if !matches!(candidate.action_type, ActionType::Chi | ActionType::Pon) {
-        return true;
-    }
-    let kinds = |tiles: &mut dyn Iterator<Item = u8>| {
-        let mut v: Vec<(u8, bool)> = tiles.map(|t| (t / 4, matches!(t, 16 | 52 | 88))).collect();
-        v.sort_unstable();
-        v
-    };
-    let offered = candidate
-        .tile
-        .into_iter()
-        .chain(candidate.consume_tiles.iter().copied());
-    kinds(&mut { offered }) == kinds(&mut taken.consume_tiles.iter().copied())
+    let kind = |t: u8| (t / 4, matches!(t, 16 | 52 | 88));
+    candidate.action_type == taken.action_type
+        && candidate.tile.map(kind) == taken.tile.map(kind)
+        && candidate.consume_tiles.iter().copied().map(kind).eq(taken
+            .consume_tiles
+            .iter()
+            .copied()
+            .map(kind))
 }
 
 #[derive(Clone, Debug)]
@@ -268,7 +274,7 @@ impl KyokuStepIterator {
     fn _claim_observation(
         &mut self,
         pid: u8,
-        env_action: &EnvAction,
+        env_action: &mut EnvAction,
         log_action: &Action,
     ) -> crate::errors::RiichiResult<crate::observation::Observation> {
         use crate::state::legal_actions::GameStateLegalActions;
@@ -276,12 +282,11 @@ impl KyokuStepIterator {
         if let Some((discarder, tile)) = discard_before(&self.actions, self.idx)
             && discarder != pid
         {
-            let (mut claims, _) = self
+            let (claims, _) = self
                 .state
                 ._get_claim_actions_for_player(pid, discarder, tile);
-            // The taken call is added by get_observation_for_replay.
-            if let Some(i) = claims.iter().position(|c| is_taken_claim(c, env_action)) {
-                claims.remove(i);
+            if let Some(taken) = claims.iter().find(|c| is_taken_claim(c, env_action)) {
+                *env_action = taken.clone();
             }
             self.state.current_claims.insert(pid, claims);
         }
@@ -606,21 +611,11 @@ impl KyokuStepIterator {
                     seat,
                     meld_type,
                     tiles,
-                    ..
+                    froms,
                 } => {
                     let pid = *seat as u8;
-
-                    let env_action_type = match meld_type {
-                        MeldType::Chi => crate::action::ActionType::Chi,
-                        MeldType::Pon => crate::action::ActionType::Pon,
-                        MeldType::Daiminkan => crate::action::ActionType::Daiminkan,
-                        _ => crate::action::ActionType::Chi,
-                    };
-
-                    let t = tiles.first().copied();
-                    let env_action = EnvAction::new(env_action_type, t, tiles.to_vec(), None);
-
-                    let obs = slf._claim_observation(pid, &env_action, action)?;
+                    let mut env_action = logged_call(*seat, *meld_type, tiles, froms);
+                    let obs = slf._claim_observation(pid, &mut env_action, action)?;
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
@@ -743,10 +738,10 @@ impl KyokuStepIterator {
                         } else {
                             (ActionType::Ron, slf.state.last_discard.map(|(_, t)| t))
                         };
-                        let env_action = EnvAction::new(atype, tile, Vec::new(), None);
+                        let mut env_action = EnvAction::new(atype, tile, Vec::new(), None);
                         let obs = match stashed.iter().position(|(seat, _)| *seat == pid) {
                             Some(i) => stashed.swap_remove(i).1,
-                            None => slf._claim_observation(pid, &env_action, action)?,
+                            None => slf._claim_observation(pid, &mut env_action, action)?,
                         };
                         steps.push((pid, obs, env_action));
                     }
@@ -853,7 +848,7 @@ impl KyokuStepIterator3P {
     fn _claim_observation(
         &mut self,
         pid: u8,
-        env_action: &EnvAction,
+        env_action: &mut EnvAction,
         log_action: &Action,
     ) -> crate::errors::RiichiResult<crate::observation_3p::Observation3P> {
         use crate::state_3p::legal_actions::GameState3PLegalActions;
@@ -861,12 +856,11 @@ impl KyokuStepIterator3P {
         if let Some((discarder, tile)) = discard_before(&self.actions, self.idx)
             && discarder != pid
         {
-            let (mut claims, _) = self
+            let (claims, _) = self
                 .state
                 ._get_claim_actions_for_player(pid, discarder, tile);
-            // The taken call is added by get_observation_for_replay.
-            if let Some(i) = claims.iter().position(|c| is_taken_claim(c, env_action)) {
-                claims.remove(i);
+            if let Some(taken) = claims.iter().find(|c| is_taken_claim(c, env_action)) {
+                *env_action = taken.clone();
             }
             self.state.current_claims.insert(pid, claims);
         }
@@ -1250,25 +1244,11 @@ impl KyokuStepIterator3P {
                     seat,
                     meld_type,
                     tiles,
-                    ..
+                    froms,
                 } => {
                     let pid = *seat as u8;
-
-                    let env_action_type = match meld_type {
-                        MeldType::Chi => crate::action::ActionType::Chi,
-                        MeldType::Pon => crate::action::ActionType::Pon,
-                        MeldType::Daiminkan => crate::action::ActionType::Daiminkan,
-                        _ => crate::action::ActionType::Chi,
-                    };
-
-                    let t = tiles.first().copied();
-                    let env_action = EnvAction::new(env_action_type, t, tiles.to_vec(), None);
-
-                    // Pass observations for non-claimers are already collected
-                    // in the DiscardTile handler (via _peek_next_claimers).
-                    // No need to collect again here.
-
-                    let obs = slf._claim_observation(pid, &env_action, action)?;
+                    let mut env_action = logged_call(*seat, *meld_type, tiles, froms);
+                    let obs = slf._claim_observation(pid, &mut env_action, action)?;
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
@@ -1390,10 +1370,10 @@ impl KyokuStepIterator3P {
                         } else {
                             (ActionType::Ron, slf.state.last_discard.map(|(_, t)| t))
                         };
-                        let env_action = EnvAction::new(atype, tile, Vec::new(), None);
+                        let mut env_action = EnvAction::new(atype, tile, Vec::new(), None);
                         let obs = match stashed.iter().position(|(seat, _)| *seat == pid) {
                             Some(i) => stashed.swap_remove(i).1,
-                            None => slf._claim_observation(pid, &env_action, action)?,
+                            None => slf._claim_observation(pid, &mut env_action, action)?,
                         };
                         steps.push((pid, obs, env_action));
                     }
@@ -1450,6 +1430,9 @@ pub struct LogKyoku {
     pub paishan: Option<String>,
     #[cfg_attr(not(feature = "python"), allow(dead_code))]
     pub(crate) actions: Arc<[Action]>,
+    /// Original events when a mixed-format log repeats a dora reveal.
+    #[cfg(feature = "python")]
+    recorded_actions: Option<Arc<[Action]>>,
     pub rule: crate::rule::GameRule,
     pub game_end_scores: Option<Vec<i32>>,
 }
@@ -1779,7 +1762,7 @@ impl LogKyoku {
         events.append(nr_event)?;
 
         // Actions
-        for action in self.actions.iter() {
+        for action in self.recorded_actions.as_deref().unwrap_or(&self.actions) {
             let a_event = PyDict::new(py);
             let a_data = PyDict::new(py);
 
@@ -2039,7 +2022,6 @@ pub struct WinResultContextIterator {
     liqi: Vec<bool>,
     wliqi: Vec<bool>,
     ippatsu: Vec<bool>,
-    rinshan: Vec<bool>,
     is_first_turn: Vec<bool>,
     robbed_declaration: Option<ActionType>,
     current_doras: Vec<u8>,
@@ -2094,7 +2076,6 @@ impl WinResultContextIterator {
             liqi: vec![false; 4],
             wliqi: vec![false; 4],
             ippatsu: vec![false; 4],
-            rinshan: vec![false; 4],
             is_first_turn: vec![true; 4],
             robbed_declaration: None,
             current_doras: kyoku.doras.clone(),
@@ -2161,6 +2142,19 @@ impl WinResultContextIterator {
             .is_some_and(|winners| winners.iter().any(|h| h.seat != declarer))
     }
 
+    fn won_on_replacement_draw(&self, winner: usize) -> bool {
+        let mut prior = self.kyoku.actions[..self.action_index - 1]
+            .iter()
+            .rev()
+            .filter(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)));
+        matches!(prior.next(), Some(Action::DealTile { seat, .. }) if *seat == winner)
+            && matches!(prior.next(),
+                Some(Action::AnGangAddGang { seat, .. }
+                    | Action::BaBei { seat, .. }
+                    | Action::ChiPengGang { seat, meld_type: MeldType::Daiminkan, .. })
+                    if *seat == winner)
+    }
+
     pub fn do_next(&mut self) -> Option<WinResultContext> {
         if !self.pending_win_results.is_empty() {
             return Some(self.pending_win_results.remove(0));
@@ -2169,10 +2163,6 @@ impl WinResultContextIterator {
         while self.action_index < self.kyoku.actions.len() {
             let action = &self.kyoku.actions[self.action_index];
             self.action_index += 1;
-
-            if !matches!(action, Action::Hule { .. }) {
-                self.rinshan = vec![false; 4];
-            }
 
             match action {
                 Action::DiscardTile {
@@ -2224,7 +2214,6 @@ impl WinResultContextIterator {
 
                     if let Some(d) = doras {
                         self.current_doras = d.clone();
-                        self.rinshan[*seat] = true;
                     }
                     self._sync_doras_with_wall();
                 }
@@ -2234,7 +2223,6 @@ impl WinResultContextIterator {
                     tiles,
                     froms,
                 } => {
-                    self.rinshan = vec![false; 4];
                     self.ippatsu = vec![false; 4];
                     self.is_first_turn = vec![false; 4];
 
@@ -2264,8 +2252,6 @@ impl WinResultContextIterator {
                         called_tile: ct,
                     });
                     if *meld_type == MeldType::Daiminkan {
-                        self.rinshan[*seat] = true;
-
                         // New Kan flushes pending
                         if self.pending_minkan_doras > 0 {
                             self.dora_count += self.pending_minkan_doras;
@@ -2353,14 +2339,12 @@ impl WinResultContextIterator {
                             from_who: -1,
                             called_tile: None,
                         });
-                        self.rinshan[*seat] = true;
 
                         // Ankan: Immediate Reveal
                         if !self.wall.is_empty() {
                             self.dora_count += 1;
                         }
                     } else {
-                        self.rinshan[*seat] = true;
                         let mut upgraded = false;
                         for m in self.melds[*seat].iter_mut() {
                             if m.meld_type == MeldType::Pon && (m.tiles[0] / 4 == tiles[0] / 4) {
@@ -2404,7 +2388,6 @@ impl WinResultContextIterator {
                         self.current_hands[*seat].remove(pos);
                     }
                     self.kita_counts[*seat] += 1;
-                    self.rinshan[*seat] = true;
                     if let Some(d) = doras {
                         self.current_doras = d.clone();
                         self._sync_doras_with_wall();
@@ -2417,6 +2400,7 @@ impl WinResultContextIterator {
                         let win_tile = hule_data.hu_tile;
 
                         let is_zimo = hule_data.zimo;
+                        let rinshan = is_zimo && self.won_on_replacement_draw(seat);
 
                         let mut hand_136 = self.current_hands[seat].clone();
                         let melds_136 = self.melds[seat].clone();
@@ -2428,13 +2412,9 @@ impl WinResultContextIterator {
                             riichi: self.liqi[seat],
                             double_riichi: self.wliqi[seat],
                             ippatsu: self.ippatsu[seat],
-                            haitei: (self.current_left_tile_count == 0)
-                                && is_zimo
-                                && !self.rinshan[seat],
-                            houtei: (self.current_left_tile_count == 0)
-                                && !is_zimo
-                                && !self.rinshan[seat],
-                            rinshan: self.rinshan[seat],
+                            haitei: (self.current_left_tile_count == 0) && is_zimo && !rinshan,
+                            houtei: self.current_left_tile_count == 0 && !is_zimo,
+                            rinshan,
                             chankan: !is_zimo
                                 && matches!(robbed, Some(ActionType::Ankan | ActionType::Kakan)),
                             tsumo_first_turn: self.is_first_turn[seat] && is_zimo,
@@ -2445,7 +2425,8 @@ impl WinResultContextIterator {
                             riichi_sticks: 0, // Not tracked in basic loop?
                             honba: 0,         // Not tracked
                             kita_count: self.kita_counts[seat],
-                            ..Default::default()
+                            is_sanma: num_players == 3,
+                            num_players: num_players as u8,
                         };
 
                         if !is_zimo {
@@ -2468,11 +2449,7 @@ impl WinResultContextIterator {
 
                         // Only the 3p evaluator counts kita as dora.
                         let actual_result = if num_players == 3 {
-                            crate::hand_evaluator_3p::HandEvaluator3P::new(
-                                hand_136.clone(),
-                                melds_136.clone(),
-                            )
-                            .calc(
+                            HandEvaluator3P::new(hand_136.clone(), melds_136.clone()).calc(
                                 win_tile,
                                 dora_indicators.clone(),
                                 ura_indicators.clone(),
@@ -2576,26 +2553,37 @@ impl WinResultContext {
         self.actual.clone()
     }
 
-    /// Creates an HandEvaluator initialized with the hand and melds from this context.
-    pub fn create_calculator(&self) -> HandEvaluator {
-        HandEvaluator::new(self.tiles.clone(), self.melds.clone())
+    pub fn create_calculator(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let tiles = self.tiles.clone();
+        let melds = self.melds.clone();
+        if self.conditions.is_sanma {
+            Ok(Py::new(py, HandEvaluator3P::new(tiles, melds))?.into_any())
+        } else {
+            Ok(Py::new(py, HandEvaluator::new(tiles, melds))?.into_any())
+        }
     }
 
-    /// Calculates the agari result using the provided calculator and conditions.
     #[pyo3(signature = (calculator, conditions=None))]
-    pub fn calculate(
+    fn calculate(
         &self,
-        calculator: &HandEvaluator,
+        calculator: ReplayCalculator<'_>,
         conditions: Option<Conditions>,
     ) -> WinResult {
-        let cond = conditions.unwrap_or_else(|| self.conditions.clone());
-        calculator.calc(
-            self.agari_tile,
-            self.dora_indicators.clone(),
-            self.ura_indicators.clone(),
-            Some(cond),
-        )
+        let conditions = Some(conditions.unwrap_or_else(|| self.conditions.clone()));
+        let doras = self.dora_indicators.clone();
+        let uras = self.ura_indicators.clone();
+        match calculator {
+            ReplayCalculator::Four(calc) => calc.calc(self.agari_tile, doras, uras, conditions),
+            ReplayCalculator::Three(calc) => calc.calc(self.agari_tile, doras, uras, conditions),
+        }
     }
+}
+
+#[cfg(feature = "python")]
+#[derive(FromPyObject)]
+enum ReplayCalculator<'py> {
+    Four(PyRef<'py, HandEvaluator>),
+    Three(PyRef<'py, HandEvaluator3P>),
 }
 
 pub struct TileConverter {}
