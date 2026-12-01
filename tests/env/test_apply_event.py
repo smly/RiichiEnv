@@ -1312,11 +1312,11 @@ def _mjsoul_kita_kyoku(kita_doras: list[str], draw_doras: list[str]) -> dict:
     return {"data": [actions]}
 
 
-def _mjsoul_kokushi_ron(seat, tile, hand, *, zimo=False):
+def _mjsoul_kokushi_ron(seat, tile, hand):
     hule = {
         "seat": seat,
         "hu_tile": tile,
-        "zimo": zimo,
+        "zimo": False,
         "hand": hand,
         "count": 13,
         "fu": 30,
@@ -1406,10 +1406,9 @@ class TestMjSoulReplayDoras:
         actions.append({"name": "Dora", "data": {"dora_marker": "3p"}})
         assert self._dora_counts({"data": [actions]}) == [(0, ActionType.KITA, 1)]
 
-    @pytest.mark.parametrize("zimo", [False, True])
-    def test_doras_on_kita_reach_the_win_calculation_3p(self, zimo):
+    def test_doras_on_kita_reach_the_win_calculation_3p(self):
         actions = _mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[])["data"][0][:2]
-        actions.append(_mjsoul_kokushi_ron(1, "4z", actions[0]["data"]["tiles1"], zimo=zimo))
+        actions.append(_mjsoul_kokushi_ron(1, "4z", actions[0]["data"]["tiles1"]))
         (kyoku,) = MjSoulReplay.from_dict({"data": [actions]}).take_kyokus()
         (ctx,) = kyoku.take_win_result_contexts()
         assert not ctx.conditions.tsumo

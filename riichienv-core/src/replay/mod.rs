@@ -2233,8 +2233,7 @@ impl WinResultContextIterator {
                         let seat = hule_data.seat;
                         let win_tile = hule_data.hu_tile;
 
-                        // MjSoul can mark a ron on another player's kita as zimo.
-                        let is_zimo = hule_data.zimo && robbed.is_none();
+                        let is_zimo = hule_data.zimo;
 
                         let mut hand_136 = self.current_hands[seat].clone();
                         let melds_136 = self.melds[seat].clone();
@@ -2252,7 +2251,8 @@ impl WinResultContextIterator {
                                 && !is_zimo
                                 && !self.rinshan[seat],
                             rinshan: self.rinshan[seat],
-                            chankan: matches!(robbed, Some(ActionType::Ankan | ActionType::Kakan)),
+                            chankan: !is_zimo
+                                && matches!(robbed, Some(ActionType::Ankan | ActionType::Kakan)),
                             tsumo_first_turn: self.is_first_turn[seat] && is_zimo,
                             player_wind: (((seat + num_players - self.kyoku.ju as usize)
                                 % num_players) as u8)
