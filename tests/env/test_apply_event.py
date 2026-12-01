@@ -15,7 +15,7 @@ import tempfile
 
 import pytest
 
-from riichienv import ActionType, GameRule, MjaiReplay, RiichiEnv
+from riichienv import ActionType, GameRule, MjaiReplay, MjSoulReplay, RiichiEnv
 
 # ---------------------------------------------------------------------------
 # Fixtures: hand setups that guarantee specific claim opportunities
@@ -1007,7 +1007,14 @@ def _decision(obs, action) -> tuple:
     return (action.action_type, legal, tuple(len(m) for m in obs.melds), n_dora)
 
 
-def _play_live(env, wall, policy) -> tuple[list[list[tuple]], list[dict]]:
+def _response_history(obs, action) -> tuple:
+    """Action history a seat saw when answering another player's tile."""
+    if not any(a.action_type == ActionType.PASS for a in obs.legal_actions()):
+        return (action.action_type, None)
+    return (action.action_type, obs.encode_seq_progression())
+
+
+def _play_live(env, wall, policy, key=_decision) -> tuple[list[list[tuple]], list[dict]]:
     """Play one kyoku with `policy`; return per-seat decisions and the mjai log."""
     obs_dict = env.reset(wall=wall, oya=0)
     decisions: list[list[tuple]] = [[] for _ in range(4)]
@@ -1016,21 +1023,21 @@ def _play_live(env, wall, policy) -> tuple[list[list[tuple]], list[dict]]:
         for pid, obs in obs_dict.items():
             legal = obs.legal_actions()
             action = policy(env, pid, legal)
-            decisions[pid].append(_decision(obs, action))
+            decisions[pid].append(key(obs, action))
             actions[pid] = action
         obs_dict = env.step(actions)
     assert not any(str(e.get("reason", "")).startswith("Error:") for e in env.mjai_log)
     return decisions, list(env.mjai_log)
 
 
-def _replay_decisions(log: list[dict], rule: str) -> list[list[tuple]]:
+def _replay_decisions(log: list[dict], rule: str, key=_decision) -> list[list[tuple]]:
     path = _write_jsonl([json.dumps(e) for e in log])
     try:
         replay = MjaiReplay.from_jsonl(path, rule=rule)
         decisions: list[list[tuple]] = [[] for _ in range(4)]
         for kyoku in replay.take_kyokus():
             for pid, obs, action in kyoku.steps(seat=None, skip_single_action=False):
-                decisions[pid].append(_decision(obs, action))
+                decisions[pid].append(key(obs, action))
     finally:
         os.unlink(path)
     return decisions
@@ -1217,6 +1224,33 @@ class TestReplayMatchesLivePlay:
         assert live[3] == [(ActionType.RON, *window)]
         assert _replay_decisions(log, "mjsoul") == live
 
+    def test_ankan_kokushi_window_history_includes_the_ankan(self):
+        kokushi = ["1m", "9m", "1p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z"]
+        hands = [
+            ["9p", "9p", "9p", "2m", "3m", "4m", "6m", "7m", "8m", "2s", "3s", "4s", "6s"],
+            ["2m", "3m", "4m", "6m", "7m", "8m", "2s", "3s", "4s", "6s", "7s", "8s", "2p"],
+            kokushi + ["1m"],
+            kokushi + ["9m"],
+        ]
+        # P0 draws the last 9p and declares ankan. P2 declines, P3 rons.
+        wall = _build_wall(hands, ["9p"], dead_wall=["5p", "5p", "6p", "6p"], indicator="5s")
+        env = RiichiEnv("4p-red-single", rule=GameRule.default_mjsoul(), seed=42)
+        policy = _scripted_policy(caller=0, call_types={ActionType.ANKAN}, ronner=3, ron_on_offer=1)
+        live, log = _play_live(env, wall, policy, key=_response_history)
+
+        replayed = _replay_decisions(log, "mjsoul", key=_response_history)
+
+        # Both responders see the declared ankan in their action history.
+        # Live play also records the start of the round, replay does not, so
+        # that leading entry (5 uint16 values) is left out of the comparison.
+        entry_size = 10
+        for seat, action_type in ((2, ActionType.PASS), (3, ActionType.RON)):
+            ((live_action, live_history),) = live[seat]
+            ((replay_action, replay_history),) = replayed[seat]
+            assert live_action == replay_action == action_type
+            assert len(replay_history) == entry_size
+            assert replay_history == live_history[entry_size:]
+
     def test_ankan_kokushi_ron_with_another_pass_matches_live_play_3p(self):
         kokushi = ["1m", "9m", "1p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z"]
         hands = [
@@ -1237,3 +1271,61 @@ class TestReplayMatchesLivePlay:
         assert live[1] == [(ActionType.PASS, *window)]
         assert live[2] == [(ActionType.RON, *window)]
         assert _replay_decisions(log, "mjsoul") == live
+
+
+def _mjsoul_kita_kyoku(kita_doras: list[str], draw_doras: list[str]) -> dict:
+    """3p MjSoul-format kyoku: P0 declares kita, P1 (kokushi, waiting on 4z) declines the ron."""
+    hands = [
+        ["1m", "9m", "1p", "2p", "3p", "4p", "5p", "6p", "7p", "8p", "9p", "1s", "2s", "4z"],
+        ["1m", "9m", "1p", "9p", "1s", "9s", "1z", "2z", "3z", "5z", "6z", "7z", "7z"],
+        ["2s", "2s", "3s", "3s", "4s", "4s", "5s", "5s", "6s", "6s", "7s", "7s", "8s"],
+    ]
+    new_round = {
+        "scores": [35000, 35000, 35000],
+        "doras": ["1p"],
+        "tiles0": hands[0],
+        "tiles1": hands[1],
+        "tiles2": hands[2],
+        "tiles3": [],
+        "chang": 0,
+        "ju": 0,
+        "ben": 0,
+        "liqibang": 0,
+        "left_tile_count": 54,
+    }
+    actions = [
+        {"name": "NewRound", "data": new_round},
+        {"name": "BaBei", "data": {"seat": 0, "moqie": False, "doras": kita_doras}},
+        {"name": "DealTile", "data": {"seat": 0, "tile": "9s", "doras": draw_doras, "left_tile_count": 53}},
+        {"name": "DiscardTile", "data": {"seat": 0, "tile": "9s"}},
+    ]
+    return {"data": [actions]}
+
+
+class TestMjSoulReplayDoras:
+    """MjSoul records attach the dora indicators to the action that reveals them."""
+
+    @staticmethod
+    def _dora_counts(paifu: dict) -> list[tuple[int, ActionType, int]]:
+        replay = MjSoulReplay.from_dict(paifu)
+        return [
+            (pid, action.action_type, len(obs.dora_indicators))
+            for kyoku in replay.take_kyokus()
+            for pid, obs, action in kyoku.steps(seat=None, skip_single_action=False)
+        ]
+
+    def test_doras_on_kita_are_visible_to_responders_3p(self):
+        steps = self._dora_counts(_mjsoul_kita_kyoku(kita_doras=["1p", "3p"], draw_doras=[]))
+        assert steps == [
+            (0, ActionType.KITA, 1),
+            (1, ActionType.PASS, 2),
+            (0, ActionType.DISCARD, 2),
+        ]
+
+    def test_doras_on_draw_are_visible_from_that_draw_3p(self):
+        steps = self._dora_counts(_mjsoul_kita_kyoku(kita_doras=[], draw_doras=["1p", "3p"]))
+        assert steps == [
+            (0, ActionType.KITA, 1),
+            (1, ActionType.PASS, 1),
+            (0, ActionType.DISCARD, 2),
+        ]

@@ -665,11 +665,20 @@ impl MjSoulReplay {
                 dora_marker: TileConverter::parse_tile_136(&dora_marker),
             },
             RawAction::NoTile {} => Action::NoTile,
-            RawAction::BaBei {
+            RawAction::BaBei { seat, moqie, doras } => Action::BaBei {
                 seat,
                 moqie,
-                doras: _,
-            } => Action::BaBei { seat, moqie },
+                doras: if doras.is_empty() {
+                    None
+                } else {
+                    Some(
+                        doras
+                            .iter()
+                            .map(|v| TileConverter::parse_tile_136(v))
+                            .collect(),
+                    )
+                },
+            },
             RawAction::LiuJu {
                 lj_type,
                 seat,

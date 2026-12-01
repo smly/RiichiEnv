@@ -70,6 +70,7 @@ pub enum Action {
     BaBei {
         seat: usize,
         moqie: bool,
+        doras: Option<Vec<u8>>,
     },
     LiuJu {
         lj_type: u8,
@@ -77,6 +78,20 @@ pub enum Action {
         tiles: Vec<u8>,
     },
     Other(String),
+}
+
+impl Action {
+    /// Full list of dora indicators attached to this action, if any. MjSoul
+    /// records attach it to the action on which a kan dora becomes visible.
+    pub fn revealed_doras(&self) -> Option<&[u8]> {
+        match self {
+            Action::DiscardTile { doras, .. }
+            | Action::DealTile { doras, .. }
+            | Action::AnGangAddGang { doras, .. }
+            | Action::BaBei { doras, .. } => doras.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -570,6 +585,12 @@ impl KyokuStepIterator {
                     let is_ankan = atype == crate::action::ActionType::Ankan;
                     if is_ankan && let Some(ron_tile) = env_action.tile {
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
+                        if !ronners.is_empty() {
+                            // Live play logs the declaration before the
+                            // window opens, so responders see it in history.
+                            slf.state._push_kan_progression(*seat, *meld_type, tiles);
+                            slf.state.kan_progression_recorded = true;
+                        }
                         let next_idx = slf.idx + 1;
                         slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx, true);
                     }
@@ -1727,7 +1748,7 @@ impl LogKyoku {
                     a_event.set_item("name", "Dora")?;
                     a_data.set_item("dora_marker", TileConverter::to_string(*dora_marker))?;
                 }
-                Action::BaBei { seat, moqie } => {
+                Action::BaBei { seat, moqie, .. } => {
                     a_event.set_item("name", "BaBei")?;
                     a_data.set_item("seat", seat)?;
                     a_data.set_item("moqie", moqie)?;

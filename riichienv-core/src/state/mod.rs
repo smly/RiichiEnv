@@ -77,6 +77,11 @@ pub struct GameState {
     /// Disable when sequence features are not needed to avoid overhead.
     #[cfg(feature = "python")]
     pub enable_seq_caching: bool,
+    /// Set by the replay iterator when it has already recorded a kan
+    /// declaration in the progression cache, so that applying the kan does
+    /// not record it twice.
+    #[cfg(feature = "python")]
+    pub kan_progression_recorded: bool,
 
     pub mode: GameModeConfig,
     pub game_mode: u8,
@@ -144,6 +149,8 @@ impl GameState {
             round_seq_prog_pending_reach: None,
             #[cfg(feature = "python")]
             enable_seq_caching: false,
+            #[cfg(feature = "python")]
+            kan_progression_recorded: false,
             mode,
             game_mode,
             skip_mjai_logging,
@@ -1316,6 +1323,37 @@ impl GameState {
 
     /// Log the mjai event that declares an ankan or daiminkan.
     /// Kakan is logged in step(), before its chankan window.
+    /// Record an ankan/kakan declaration in the progression cache (replay
+    /// mode, where no mjai event is pushed).
+    #[cfg(feature = "python")]
+    pub fn _push_kan_progression(&mut self, seat: usize, meld_type: MeldType, tiles: &[u8]) {
+        use crate::observation::sequence_features::process_single_event_progression;
+
+        if !self.enable_seq_caching {
+            return;
+        }
+        let ev = if meld_type == MeldType::Ankan {
+            let t_val = tiles[0] / 4;
+            let consumed_strs: Vec<String> = (0..4).map(|i| tid_to_mjai(t_val * 4 + i)).collect();
+            serde_json::json!({
+                "type": "ankan",
+                "actor": seat,
+                "consumed": consumed_strs,
+            })
+        } else {
+            serde_json::json!({
+                "type": "kakan",
+                "actor": seat,
+                "pai": tid_to_mjai(tiles[0]),
+            })
+        };
+        if let Some(entry) =
+            process_single_event_progression(&ev, &mut self.round_seq_prog_pending_reach)
+        {
+            Arc::make_mut(&mut self.round_seq_progression).push(entry);
+        }
+    }
+
     fn _log_kan_declaration(&mut self, pid: u8, action: &Action) {
         if !self.skip_mjai_logging {
             let m_type = match action.action_type {
