@@ -9,12 +9,13 @@ Tests both 4-player and 3-player modes, verifying:
 - Full game replay via observe_event produces correct observations
 """
 
+import json
 import os
 import tempfile
 
 import pytest
 
-from riichienv import ActionType, MjaiReplay, RiichiEnv
+from riichienv import ActionType, GameRule, MjaiReplay, RiichiEnv
 
 # ---------------------------------------------------------------------------
 # Fixtures: hand setups that guarantee specific claim opportunities
@@ -720,6 +721,31 @@ def _chankan_prefix(p2_riichi: bool, tehais: str = _CHANKAN_TEHAIS_JSON) -> list
     ]
 
 
+# P0 holds three 9p and draws the fourth to declare ankan. P2 is kokushi
+# tenpai on 9p (pair of 1m).
+_ANKAN_KOKUSHI_PREFIX = [
+    '{"type":"start_game"}',
+    '{"type":"start_kyoku","bakaze":"E","kyoku":1,"honba":0,"kyoutaku":0,'
+    '"oya":0,"scores":[25000,25000,25000,25000],"dora_marker":"5s",'
+    '"tehais":['
+    '["9p","9p","9p","2m","3m","4m","6m","7m","8m","2s","3s","4s","6s"],'
+    '["2m","3m","4m","6m","7m","8m","2s","3s","4s","6s","7s","8s","2p"],'
+    '["1m","1m","9m","1p","1s","9s","1z","2z","3z","4z","5z","6z","7z"],'
+    '["2m","3m","4m","6m","7m","8m","2s","3s","4s","6s","7s","8s","3p"]'
+    "]}",
+    '{"type":"tsumo","actor":0,"pai":"9p"}',
+    '{"type":"ankan","actor":0,"consumed":["9p","9p","9p","9p"]}',
+]
+
+_ANKAN_PASSED_SUFFIX = [
+    '{"type":"dora","dora_marker":"5s"}',
+    '{"type":"tsumo","actor":0,"pai":"4p"}',
+    '{"type":"dahai","actor":0,"pai":"4p","tsumogiri":true}',
+    '{"type":"ryukyoku","reason":"test"}',
+    '{"type":"end_kyoku"}',
+    '{"type":"end_game"}',
+]
+
 _CHANKAN_PASSED_SUFFIX = [
     '{"type":"tsumo","actor":0,"pai":"7z"}',
     '{"type":"dora","dora_marker":"9s"}',
@@ -834,6 +860,74 @@ class TestReplayChankanPass:
             os.unlink(path)
         _assert_ron_window(window, candidates=(0, 2), winners=winners)
 
+    @pytest.mark.parametrize(
+        ("rule", "expected"),
+        [("mjsoul", [(ActionType.ANKAN, True)]), ("tenhou", [])],
+    )
+    def test_ankan_kokushi_pass_is_a_decision_only_where_rule_allows(self, rule, expected):
+        path = _write_jsonl(_ANKAN_KOKUSHI_PREFIX + _ANKAN_PASSED_SUFFIX)
+        try:
+            decisions = _pass_decisions(path, rule, seat=2)
+        finally:
+            os.unlink(path)
+        # P2 is kokushi tenpai on 9p. Ron on an ankan is a decision only under
+        # rules that allow it for kokushi musou.
+        assert decisions == expected
+
+    def test_ankan_kokushi_ron_has_no_synthetic_pass(self):
+        lines = _ANKAN_KOKUSHI_PREFIX + [
+            '{"type":"hora","actor":2,"target":0,"pai":"9p"}',
+            '{"type":"end_kyoku"}',
+            '{"type":"end_game"}',
+        ]
+        path = _write_jsonl(lines)
+        try:
+            window = _window_actions(path, "mjsoul", ActionType.ANKAN)
+        finally:
+            os.unlink(path)
+        assert window == [(2, ActionType.RON, True)]
+
+    def test_kita_yakuless_shape_sets_doujun_furiten_without_decision_3p(self):
+        lines = [
+            '{"type":"start_game"}',
+            '{"type":"start_kyoku","bakaze":"E","kyoku":1,"honba":0,"kyoutaku":0,'
+            '"oya":0,"scores":[35000,35000,35000],"dora_marker":"1s",'
+            '"tehais":['
+            '["1s","2s","3s","4s","5s","6s","7s","8s","9s","1z","1z","2z","5z"],'
+            '["1s","2s","3s","4s","5s","6s","7s","8s","9s","3z","3z","4z","5z"],'
+            # P2: 4z/5z shanpon. 5z (haku) is a yaku, 4z (north) is not.
+            '["1p","2p","3p","4p","5p","6p","7s","8s","9s","4z","4z","5z","5z"]'
+            "]}",
+            '{"type":"tsumo","actor":0,"pai":"6z"}',
+            '{"type":"dahai","actor":0,"pai":"6z","tsumogiri":true}',
+            # P1 declares kita — it completes P2's hand, but without a yaku
+            '{"type":"tsumo","actor":1,"pai":"7z"}',
+            '{"type":"kita","actor":1,"pai":"4z"}',
+            # P1 discards 5z within the same go-around
+            '{"type":"tsumo","actor":1,"pai":"7z"}',
+            '{"type":"dahai","actor":1,"pai":"5z","tsumogiri":false}',
+            '{"type":"tsumo","actor":2,"pai":"6z"}',
+            '{"type":"dahai","actor":2,"pai":"6z","tsumogiri":true}',
+            # P0 discards 5z after P2's own discard
+            '{"type":"tsumo","actor":0,"pai":"7z"}',
+            '{"type":"dahai","actor":0,"pai":"5z","tsumogiri":false}',
+            '{"type":"ryukyoku","reason":"test"}',
+            '{"type":"end_kyoku"}',
+            '{"type":"end_game"}',
+        ]
+        path = _write_jsonl(lines)
+        try:
+            decisions = _pass_decisions(path, "mjsoul", seat=2)
+        finally:
+            os.unlink(path)
+        assert decisions == [
+            # No decision on the kita itself. P1's 5z can be ponned but not
+            # ronned: the yakuless kita still caused same-turn furiten.
+            (ActionType.DISCARD, False),
+            # Furiten cleared by P2's own discard: P0's 5z can be ronned.
+            (ActionType.DISCARD, True),
+        ]
+
     def test_kita_pass_is_a_decision_and_sets_doujun_furiten_3p(self):
         lines = [
             '{"type":"start_game"}',
@@ -866,3 +960,151 @@ class TestReplayChankanPass:
         # Only the kita is a RON/PASS decision; the following 4z discard
         # falls under same-turn furiten and offers nothing.
         assert decisions == [(ActionType.KITA, True)]
+
+
+# ---------------------------------------------------------------------------
+# Live play vs. replay of the same game
+# ---------------------------------------------------------------------------
+
+_SUITS = "mpsz"
+
+
+def _tile_ids(names: list[str], used: set[int]) -> list[int]:
+    """Allocate distinct 136-tile ids for mjai-style tile names."""
+    ids = []
+    for name in names:
+        kind = _SUITS.index(name[1]) * 9 + int(name[0]) - 1
+        # Highest id first, so the red five (lowest id) is handed out last.
+        tid = next(t for t in range(kind * 4 + 3, kind * 4 - 1, -1) if t not in used)
+        used.add(tid)
+        ids.append(tid)
+    return ids
+
+
+def _build_wall(hands: list[list[str]], draws: list[str], dead_wall: list[str], indicator: str) -> list[int]:
+    """Wall that deals `hands`, then yields `draws`; `dead_wall` are the replacement tiles."""
+    players = len(hands)
+    all_tiles = [t for t in range(136) if players == 4 or t < 4 or t >= 32]
+    used: set[int] = set()
+    hand_ids = [_tile_ids(h, used) for h in hands]
+    draw_ids = _tile_ids(draws, used)
+    dead_ids = _tile_ids(dead_wall, used)
+    (indicator_id,) = _tile_ids([indicator], used)
+    filler = [t for t in all_tiles if t not in used]
+    wall = [t for start in (0, 4, 8) for h in hand_ids for t in h[start : start + 4]]
+    wall += [h[12] for h in hand_ids] + draw_ids + filler + [indicator_id] + dead_ids
+    assert sorted(wall) == all_tiles
+    return wall
+
+
+def _play_live(env, wall, policy) -> tuple[list[list[tuple]], list[dict]]:
+    """Play one kyoku with `policy`; return per-seat decisions and the mjai log."""
+    obs_dict = env.reset(wall=wall, oya=0)
+    decisions: list[list[tuple]] = [[] for _ in range(4)]
+    while not env.done():
+        actions = {}
+        for pid, obs in obs_dict.items():
+            legal = obs.legal_actions()
+            action = policy(env, pid, legal)
+            decisions[pid].append((action.action_type, frozenset(a.action_type for a in legal)))
+            actions[pid] = action
+        obs_dict = env.step(actions)
+    assert not any(str(e.get("reason", "")).startswith("Error:") for e in env.mjai_log)
+    return decisions, list(env.mjai_log)
+
+
+def _replay_decisions(log: list[dict], rule: str) -> list[list[tuple]]:
+    path = _write_jsonl([json.dumps(e) for e in log])
+    try:
+        replay = MjaiReplay.from_jsonl(path, rule=rule)
+        decisions: list[list[tuple]] = [[] for _ in range(4)]
+        for kyoku in replay.take_kyokus():
+            for pid, obs, action in kyoku.steps(seat=None, skip_single_action=False):
+                legal = frozenset(a.action_type for a in obs.legal_actions())
+                decisions[pid].append((action.action_type, legal))
+    finally:
+        os.unlink(path)
+    return decisions
+
+
+def _scripted_policy(caller: int, call_types: set, ronner: int, ron_on_offer: int):
+    """`caller` makes every call in `call_types`; `ronner` wins on its Nth ron offer.
+
+    Everyone else passes and discards the drawn tile (or the highest tile).
+    """
+    offers = {"n": 0}
+
+    def pick(legal, action_type):
+        return next(a for a in legal if a.action_type == action_type)
+
+    def policy(env, pid, legal):
+        types = {a.action_type for a in legal}
+        if ActionType.RON in types and pid == ronner:
+            offers["n"] += 1
+            if offers["n"] == ron_on_offer:
+                return pick(legal, ActionType.RON)
+        if pid == caller:
+            for t in (ActionType.PON, ActionType.KAKAN, ActionType.KITA):
+                if t in call_types and t in types:
+                    return pick(legal, t)
+        if ActionType.PASS in types:
+            return pick(legal, ActionType.PASS)
+        discards = [a for a in legal if a.action_type == ActionType.DISCARD]
+        drawn = [a for a in discards if a.tile == env.drawn_tile]
+        return drawn[0] if drawn else max(discards, key=lambda a: a.tile)
+
+    return policy
+
+
+class TestReplayMatchesLivePlay:
+    """Replaying a live game's mjai log must reproduce every live decision."""
+
+    def test_chankan_pass_matches_live_play(self):
+        hands = [
+            ["4p", "4p", "1m", "9m", "1s", "9s", "1p", "9p", "1z", "2z", "3z", "4z", "5z"],
+            ["1m", "2m", "4m", "5m", "7m", "8m", "1s", "2s", "4s", "5s", "7s", "8s", "3z"],
+            # P2: tenpai on 4p/7p (tanyao)
+            ["2m", "3m", "4m", "3s", "4s", "5s", "6s", "7s", "8s", "5p", "6p", "2p", "2p"],
+            ["1m", "2m", "4m", "5m", "7m", "8m", "1p", "2p", "9p", "9s", "9s", "2z", "3z"],
+        ]
+        # P1 discards 4p (P0 pons, P2 declines ron), P0 later draws the last
+        # 4p and declares kakan (P2 declines again). P1's 7p falls under
+        # same-turn furiten; P2 finally rons P3's 7p.
+        draws = ["6z", "4p", "6z", "6z", "6z", "4p", "7p", "7z", "7p"]
+        wall = _build_wall(hands, draws, dead_wall=["7z", "7z", "7z", "4z"], indicator="9m")
+        env = RiichiEnv("4p-red-single", rule=GameRule.default_mjsoul(), seed=42)
+        policy = _scripted_policy(caller=0, call_types={ActionType.PON, ActionType.KAKAN}, ronner=2, ron_on_offer=3)
+        live, log = _play_live(env, wall, policy)
+
+        p2 = [(a, ActionType.RON in legal) for a, legal in live[2] if a in (ActionType.PASS, ActionType.RON)]
+        assert p2 == [
+            (ActionType.PASS, True),  # P1's 4p
+            (ActionType.PASS, True),  # P0's kakan
+            (ActionType.PASS, False),  # P1's 7p: chi only, same-turn furiten
+            (ActionType.RON, True),  # P3's 7p
+        ]
+        assert _replay_decisions(log, "mjsoul") == live
+
+    def test_kita_pass_matches_live_play_3p(self):
+        hands = [
+            ["1s", "2s", "3s", "4s", "5s", "6s", "7s", "8s", "9s", "1z", "1z", "2z", "2z"],
+            ["4z", "4z", "1s", "2s", "3s", "4s", "5s", "6s", "7s", "8s", "9s", "3z", "3z"],
+            # P2: 4z tanki (haku, ittsu, honitsu)
+            ["5z", "5z", "5z", "1p", "2p", "3p", "4p", "5p", "6p", "7p", "8p", "9p", "4z"],
+        ]
+        # P1 declares kita twice: P2 declines the first, and the second falls
+        # under same-turn furiten. P2 finally rons the 4z discarded by P0.
+        draws = ["6z", "7z", "6z", "4z"]
+        dead_wall = ["1m", "1m", "1m", "1m", "9m", "9m", "9m", "9m"]
+        wall = _build_wall(hands, draws, dead_wall=dead_wall, indicator="1p")
+        env = RiichiEnv("3p-red-single", rule=GameRule.default_mjsoul(), seed=42)
+        policy = _scripted_policy(caller=1, call_types={ActionType.KITA}, ronner=2, ron_on_offer=2)
+        live, log = _play_live(env, wall, policy)
+
+        p2 = [(a, ActionType.RON in legal) for a, legal in live[2] if a in (ActionType.PASS, ActionType.RON)]
+        assert p2 == [
+            (ActionType.PASS, True),  # P1's first kita
+            (ActionType.RON, True),  # P0's 4z
+        ]
+        assert [a for a, _ in live[1]].count(ActionType.KITA) == 2
+        assert _replay_decisions(log, "mjsoul") == live
