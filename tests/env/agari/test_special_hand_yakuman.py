@@ -13,8 +13,8 @@ HANDS = {
 }
 
 
-def setup_wall(players, winner, kind, first_turn, winning_tile=None):
-    hand, default_tile = HANDS[kind]
+def setup_wall(players, winner, kind, first_turn, winning_tile=None, *, hands=HANDS):
+    hand, default_tile = hands[kind]
     if winning_tile is None:
         winning_tile = default_tile
     else:
@@ -128,4 +128,42 @@ def test_tenhou_kokushi_score_is_independent_of_initial_deal_order(players, doub
         assert result.han == 13 * units
         assert sorted(result.yaku) == [35, 49]
         assert result.tsumo_agari_ko == 16000 * units
+        assert env.score_deltas == [16000 * units * (players - 1)] + [-16000 * units] * (players - 1)
+
+
+# Heavenly hands whose yakuman depends on which of the 14 tiles is the winning tile.
+# Each entry: 13 tiles, the 14th tile, the tile type that gives the double yakuman
+# reading, and that reading's yaku ids (Tenhou included).
+BEST_WIN_TILE_HANDS = {
+    # 111m 999m 111p 999p EE: Suuankou Tanki only with an East as the winning tile.
+    "suuankou": ([0, 1, 2, 32, 33, 34, 36, 37, 38, 68, 69, 70, 108], 109, 27, [35, 48]),
+    # 1112345678999p + 5p: Junsei Chuuren only with the second 5p as the winning tile.
+    "chuuren": ([36, 37, 38, 40, 44, 48, 53, 57, 60, 64, 68, 69, 70], 54, 13, [35, 47]),
+}
+
+
+@pytest.mark.parametrize("players", [3, 4])
+@pytest.mark.parametrize("kind", BEST_WIN_TILE_HANDS)
+@pytest.mark.parametrize("pick_best", [True, False], ids=["best_tile", "last_tile"])
+def test_tenhou_winning_tile_choice(players, kind, pick_best):
+    # Mahjong Soul scores a heavenly hand with whichever tile pays the most, so its
+    # score must not depend on which tile happened to be dealt 14th.
+    hand, default_tile, best_type, best_yaku = BEST_WIN_TILE_HANDS[kind]
+    rule = GameRule.default_mjsoul()
+    assert rule.heavenly_hand_picks_best_win_tile
+    rule.heavenly_hand_picks_best_win_tile = pick_best
+    for tile in hand + [default_tile]:
+        hands = {kind: (hand, default_tile)}
+        wall, _, _ = setup_wall(players, 0, kind, True, winning_tile=tile, hands=hands)
+        env = RiichiEnv(f"{players}p-red-single", rule=rule, seed=42)
+        env.reset(wall=wall, oya=0, scores=[100000] * players)
+        assert env.drawn_tile == tile
+        tsumo = next(a for a in env.get_observation(0).legal_actions() if a.action_type == ActionType.TSUMO)
+        env.step({0: tsumo})
+        result = env.win_results[0]
+        best = pick_best or tile // 4 == best_type
+        units = 3 if best else 2
+        assert result.han == 13 * units
+        if best:
+            assert sorted(result.yaku) == best_yaku
         assert env.score_deltas == [16000 * units * (players - 1)] + [-16000 * units] * (players - 1)

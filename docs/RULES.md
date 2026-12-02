@@ -67,6 +67,14 @@ Controls whether specific Yakuman pattern variants are treated as Double Yakuman
 |------|-------------|
 | `.sanchaho_is_draw` | Whether triple ron (三家和, all non-discarders declaring Ron simultaneously) causes an abortive draw. When enabled (Tenhou), no scoring occurs and the round ends as a draw with renchan. When disabled (Mahjong Soul), all three Ron declarations are processed normally. |
 
+## Heavenly Hand (Tenhou) Winning Tile
+
+The dealer's 14 starting tiles have no real winning tile, but some yakuman depend on one: Suuankou Tanki and Junsei Chuurenpoutou. By default the last dealt tile is the winning tile. Mahjong Soul instead scores the hand with whichever tile pays the most, so Tenhou + Suuankou is always Suuankou Tanki when the hand allows it. Tenhou + Kokushi Musou is always read as the 13-sided wait, whatever this flag says.
+
+| Flag | Description |
+|------|-------------|
+| `.heavenly_hand_picks_best_win_tile` | Whether a heavenly hand is scored with the highest-paying of the dealer's 14 tiles as the winning tile (Mahjong Soul). If false, the last dealt tile is the winning tile. |
+
 ## Kan Dora Reveal Timing
 
 The timing of kan dora revelation is fixed and defines an invariant event order in the mjai event stream. The behavior differs between closed kan (ankan) and open kan (daiminkan/kakan):
@@ -96,5 +104,6 @@ Differences in standard ranked match rules across major platforms.
 | `.is_daisuushii_double` | `False` | `True` |
 | `.yakuman_pao_is_liability_only` | `False` | `True` |
 | `.sanchaho_is_draw` | `True` | `False` |
+| `.heavenly_hand_picks_best_win_tile` | `False` | `True` |
 
 The same presets apply to both 4-player and 3-player (sanma) games. The number of players is determined automatically from the game mode or replay data.
