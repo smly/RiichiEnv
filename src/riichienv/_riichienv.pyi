@@ -16,6 +16,7 @@ class GameRule:
     sanchaho_is_draw: bool
     kuikae_forbidden: bool
     dealer_first_discard_is_tedashi: bool
+    heavenly_hand_picks_best_win_tile: bool
     def __init__(
         self,
         allows_ron_on_ankan_for_kokushi_musou: bool = False,
@@ -27,6 +28,7 @@ class GameRule:
         sanchaho_is_draw: bool = False,
         kuikae_forbidden: bool = True,
         dealer_first_discard_is_tedashi: bool = False,
+        heavenly_hand_picks_best_win_tile: bool = False,
     ) -> None: ...
     @staticmethod
     def default_tenhou() -> GameRule: ...

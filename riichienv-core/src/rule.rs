@@ -22,6 +22,13 @@ pub struct GameRule {
     /// recording a discard. This does not change the first-draw win context.
     #[serde(default)]
     pub dealer_first_discard_is_tedashi: bool,
+
+    /// Score a heavenly hand (tenhou) with whichever of the dealer's 14 tiles
+    /// gives the highest payment as the winning tile, instead of the last
+    /// dealt tile. Mahjong Soul does this, so e.g. Tenhou + Suuankou always
+    /// counts as Suuankou Tanki.
+    #[serde(default)]
+    pub heavenly_hand_picks_best_win_tile: bool,
 }
 
 impl Default for GameRule {
@@ -44,6 +51,7 @@ impl GameRule {
 
             kuikae_forbidden: true,
             dealer_first_discard_is_tedashi: false,
+            heavenly_hand_picks_best_win_tile: false,
         }
     }
 
@@ -60,6 +68,7 @@ impl GameRule {
 
             kuikae_forbidden: true,
             dealer_first_discard_is_tedashi: true,
+            heavenly_hand_picks_best_win_tile: true,
         }
     }
 }
@@ -68,7 +77,7 @@ impl GameRule {
 #[pymethods]
 impl GameRule {
     #[new]
-    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false))]
+    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false, heavenly_hand_picks_best_win_tile=false))]
     #[allow(clippy::too_many_arguments)]
     pub fn py_new(
         allows_ron_on_ankan_for_kokushi_musou: bool,
@@ -80,6 +89,7 @@ impl GameRule {
         sanchaho_is_draw: bool,
         kuikae_forbidden: bool,
         dealer_first_discard_is_tedashi: bool,
+        heavenly_hand_picks_best_win_tile: bool,
     ) -> Self {
         Self {
             allows_ron_on_ankan_for_kokushi_musou,
@@ -91,6 +101,7 @@ impl GameRule {
             sanchaho_is_draw,
             kuikae_forbidden,
             dealer_first_discard_is_tedashi,
+            heavenly_hand_picks_best_win_tile,
         }
     }
 
@@ -108,7 +119,7 @@ impl GameRule {
 
     fn __repr__(&self) -> String {
         format!(
-            "GameRule(allows_ron_on_ankan_for_kokushi_musou={}, is_kokushi_musou_13machi_double={}, is_suuankou_tanki_double={}, is_junsei_chuurenpoutou_double={}, is_daisuushii_double={}, yakuman_pao_is_liability_only={}, sanchaho_is_draw={}, kuikae_forbidden={}, dealer_first_discard_is_tedashi={})",
+            "GameRule(allows_ron_on_ankan_for_kokushi_musou={}, is_kokushi_musou_13machi_double={}, is_suuankou_tanki_double={}, is_junsei_chuurenpoutou_double={}, is_daisuushii_double={}, yakuman_pao_is_liability_only={}, sanchaho_is_draw={}, kuikae_forbidden={}, dealer_first_discard_is_tedashi={}, heavenly_hand_picks_best_win_tile={})",
             self.allows_ron_on_ankan_for_kokushi_musou,
             self.is_kokushi_musou_13machi_double,
             self.is_suuankou_tanki_double,
@@ -117,7 +128,8 @@ impl GameRule {
             self.yakuman_pao_is_liability_only,
             self.sanchaho_is_draw,
             self.kuikae_forbidden,
-            self.dealer_first_discard_is_tedashi
+            self.dealer_first_discard_is_tedashi,
+            self.heavenly_hand_picks_best_win_tile
         )
     }
 }
