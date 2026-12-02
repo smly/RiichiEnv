@@ -1,7 +1,33 @@
 from riichienv import Action, ActionType, Phase, RiichiEnv
 
 
+def _illegal_discard(env: RiichiEnv) -> Action:
+    tile = next(t for t in range(136) if t not in env.hands[env.current_player])
+    return Action(ActionType.DISCARD, tile=tile)
+
+
 class TestIllegalActions:
+    def test_last_error_reports_only_the_failing_step(self) -> None:
+        env = RiichiEnv(game_mode="4p-red-east", seed=42)
+        env.reset()
+        assert env.last_error is None
+
+        assert env.step({0: _illegal_discard(env)}) == {}
+        assert env.last_error == "Error: Illegal Action by Player 0"
+
+        # The next step deals the following hand and reports no error.
+        assert env.step({}) != {}
+        assert env.last_error is None
+
+    def test_reset_clears_last_error(self) -> None:
+        env = RiichiEnv(game_mode="4p-red-east", seed=42)
+        env.reset()
+        env.step({0: _illegal_discard(env)})
+        assert env.last_error is not None
+
+        assert env.reset() != {}
+        assert env.last_error is None
+
     def test_illegal_discard_penalty(self) -> None:
         env = RiichiEnv(game_mode="4p-red-east", seed=42)
         env.reset()

@@ -798,6 +798,7 @@ class RiichiEnv:
     turn_count: int
     wall_digest: str
     pao: list[dict[int, int]]
+    last_error: str | None
 
     def __init__(
         self,
