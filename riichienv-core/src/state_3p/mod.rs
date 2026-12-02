@@ -553,38 +553,65 @@ impl GameState3P {
                         } else {
                             vec![]
                         };
-                        let mut res = calc.calc(
-                            win_tile,
-                            self.wall.dora_indicators.clone(),
-                            ura_indicators,
-                            Some(cond.clone()),
-                        );
+                        let score_with = |win_tile: u8| {
+                            let mut res = calc.calc(
+                                win_tile,
+                                self.wall.dora_indicators.clone(),
+                                ura_indicators.clone(),
+                                Some(cond.clone()),
+                            );
 
-                        // Cap double yakuman patterns when not enabled per rule flags
-                        if res.yakuman && res.han > 13 {
-                            let mut cap = 0u32;
-                            for &y in &res.yaku {
-                                match y {
-                                    47 if !self.rule.is_junsei_chuurenpoutou_double => cap += 13,
-                                    48 if !self.rule.is_suuankou_tanki_double => cap += 13,
-                                    49 if !self.rule.is_kokushi_musou_13machi_double => cap += 13,
-                                    50 if !self.rule.is_daisuushii_double => cap += 13,
-                                    _ => {}
+                            // Cap double yakuman patterns when not enabled per rule flags
+                            if res.yakuman && res.han > 13 {
+                                let mut cap = 0u32;
+                                for &y in &res.yaku {
+                                    match y {
+                                        47 if !self.rule.is_junsei_chuurenpoutou_double => {
+                                            cap += 13
+                                        }
+                                        48 if !self.rule.is_suuankou_tanki_double => cap += 13,
+                                        49 if !self.rule.is_kokushi_musou_13machi_double => {
+                                            cap += 13
+                                        }
+                                        50 if !self.rule.is_daisuushii_double => cap += 13,
+                                        _ => {}
+                                    }
+                                }
+                                if cap > 0 {
+                                    res.han = res.han.saturating_sub(cap).max(13);
+                                    let capped = crate::score::calculate_score(
+                                        res.han as u8,
+                                        0,
+                                        pid == self.oya,
+                                        cond.tsumo,
+                                        cond.honba,
+                                        NP as u8,
+                                    );
+                                    res.ron_agari = capped.pay_ron;
+                                    res.tsumo_agari_oya = capped.pay_tsumo_oya;
+                                    res.tsumo_agari_ko = capped.pay_tsumo_ko;
                                 }
                             }
-                            if cap > 0 {
-                                res.han = res.han.saturating_sub(cap).max(13);
-                                let capped = crate::score::calculate_score(
-                                    res.han as u8,
-                                    0,
-                                    pid == self.oya,
-                                    cond.tsumo,
-                                    cond.honba,
-                                    NP as u8,
-                                );
-                                res.ron_agari = capped.pay_ron;
-                                res.tsumo_agari_oya = capped.pay_tsumo_oya;
-                                res.tsumo_agari_ko = capped.pay_tsumo_ko;
+                            res
+                        };
+                        let mut res = score_with(win_tile);
+
+                        // Heavenly hand: all 14 tiles were dealt, so the winning tile is
+                        // a convention. Mahjong Soul takes the one that pays the most.
+                        if self.rule.heavenly_hand_picks_best_win_tile
+                            && pid == self.oya
+                            && cond.tsumo_first_turn
+                        {
+                            let mut seen = [false; 34];
+                            for &tile in hand {
+                                if std::mem::replace(&mut seen[tile as usize / 4], true) {
+                                    continue;
+                                }
+                                let candidate = score_with(tile);
+                                if candidate.is_win && candidate.tsumo_agari_ko > res.tsumo_agari_ko
+                                {
+                                    res = candidate;
+                                }
                             }
                         }
 
