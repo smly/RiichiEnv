@@ -61,6 +61,20 @@ impl KyokuIterator {
     }
 }
 
+/// Accept `start_game.id` as an integer or a string.
+fn seat_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Id {
+        Number(u64),
+        Text(String),
+    }
+    Ok(Option::<Id>::deserialize(deserializer)?.map(|id| match id {
+        Id::Number(n) => n.to_string(),
+        Id::Text(s) => s,
+    }))
+}
+
 // MJAI Event Definitions
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(tag = "type")]
@@ -68,6 +82,8 @@ pub enum MjaiEvent {
     #[serde(rename = "start_game")]
     StartGame {
         names: Option<Vec<String>>,
+        /// The receiving seat. mjai sends an integer; some logs carry a string.
+        #[serde(default, deserialize_with = "seat_id")]
         id: Option<String>,
     },
     #[serde(rename = "start_kyoku")]

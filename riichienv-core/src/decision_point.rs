@@ -1,0 +1,140 @@
+//! Decision points in event mode (`apply_mjai_event`).
+//!
+//! A decision point is a moment when the rules ask a seat to pick one of its legal
+//! actions. It opens when the options are offered and stays open until that seat acts or
+//! the round ends; `dora`, `reach_accepted` and another seat's `hora` (a multiple ron)
+//! leave it open, while any other event that moves the game on closes it as a pass.
+//!
+//! For each seat whose hand is known, an event that seat chose must be one of the legal
+//! actions of its open decision point. Seats whose hands are hidden (`?` tiles) are not
+//! offered anything and their actions are taken as given.
+
+use crate::action::{Action, ActionType};
+use crate::parser::{mjai_to_tid, tid_to_mjai};
+use crate::replay::MjaiEvent;
+
+/// What an event does to the open decision points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// Leave every other seat's decision point open (`dora`, `reach_accepted`, `hora`).
+    Keep,
+    /// The game moved on: seats that did not act passed, and new decision points open.
+    Refresh,
+    /// No decision points survive (game or round boundaries).
+    Clear,
+}
+
+pub fn effect(event: &MjaiEvent) -> Effect {
+    match event {
+        MjaiEvent::StartGame { .. }
+        | MjaiEvent::StartKyoku { .. }
+        | MjaiEvent::Ryukyoku { .. }
+        | MjaiEvent::EndKyoku
+        | MjaiEvent::EndGame => Effect::Clear,
+        MjaiEvent::Tsumo { .. }
+        | MjaiEvent::Dahai { .. }
+        | MjaiEvent::Chi { .. }
+        | MjaiEvent::Pon { .. }
+        | MjaiEvent::Kan { .. }
+        | MjaiEvent::Ankan { .. }
+        | MjaiEvent::Kakan { .. }
+        | MjaiEvent::Reach { .. }
+        | MjaiEvent::Kita { .. } => Effect::Refresh,
+        MjaiEvent::Dora { .. }
+        | MjaiEvent::ReachAccepted { .. }
+        | MjaiEvent::Hora { .. }
+        | MjaiEvent::Other => Effect::Keep,
+    }
+}
+
+/// The seat that chose `event`, for the events that answer a decision point.
+pub fn chooser(event: &MjaiEvent) -> Option<usize> {
+    match event {
+        MjaiEvent::Dahai { actor, .. }
+        | MjaiEvent::Chi { actor, .. }
+        | MjaiEvent::Pon { actor, .. }
+        | MjaiEvent::Kan { actor, .. }
+        | MjaiEvent::Ankan { actor, .. }
+        | MjaiEvent::Kakan { actor, .. }
+        | MjaiEvent::Reach { actor }
+        | MjaiEvent::Hora { actor, .. }
+        | MjaiEvent::Kita { actor } => Some(*actor),
+        _ => None,
+    }
+}
+
+/// Whether a hand dealt in `start_kyoku` is visible, i.e. has no `?` tiles.
+pub fn hand_is_known(tehai: &[String]) -> bool {
+    tehai.iter().all(|tile| mjai_to_tid(tile).is_some())
+}
+
+fn same_tile(tile: Option<u8>, pai: &str) -> bool {
+    tile.is_some_and(|t| mjai_to_tid(pai).map(tid_to_mjai) == Some(tid_to_mjai(t)))
+}
+
+fn same_tiles(tiles: &[u8], consumed: &[String]) -> bool {
+    let mut ours: Vec<String> = tiles.iter().map(|&t| tid_to_mjai(t)).collect();
+    let mut theirs: Option<Vec<String>> = consumed
+        .iter()
+        .map(|c| mjai_to_tid(c).map(tid_to_mjai))
+        .collect();
+    ours.sort();
+    if let Some(theirs) = theirs.as_mut() {
+        theirs.sort();
+    }
+    theirs.is_some_and(|theirs| theirs == ours)
+}
+
+/// Whether the table's `event` is the legal `action`.
+pub fn matches(action: &Action, event: &MjaiEvent) -> bool {
+    match (action.action_type, event) {
+        (ActionType::Discard, MjaiEvent::Dahai { pai, .. })
+        | (ActionType::Kakan, MjaiEvent::Kakan { pai, .. }) => same_tile(action.tile, pai),
+        (ActionType::Chi, MjaiEvent::Chi { pai, consumed, .. })
+        | (ActionType::Pon, MjaiEvent::Pon { pai, consumed, .. })
+        | (ActionType::Daiminkan, MjaiEvent::Kan { pai, consumed, .. }) => {
+            same_tile(action.tile, pai) && same_tiles(&action.consume_tiles, consumed)
+        }
+        (ActionType::Ankan, MjaiEvent::Ankan { consumed, .. }) => {
+            same_tiles(&action.consume_tiles, consumed)
+        }
+        (ActionType::Riichi, MjaiEvent::Reach { .. })
+        | (ActionType::Kita, MjaiEvent::Kita { .. }) => true,
+        (ActionType::Tsumo, MjaiEvent::Hora { actor, target, .. }) => actor == target,
+        (ActionType::Ron, MjaiEvent::Hora { actor, target, .. }) => {
+            actor != target && action.target == Some(*target as u8)
+        }
+        _ => false,
+    }
+}
+
+/// Check `event` against the decision point of the seat that chose it.
+pub fn check(
+    event: &MjaiEvent,
+    known_hands: &[bool],
+    decision_points: &[Vec<Action>],
+) -> Result<(), String> {
+    let Some(seat) = chooser(event) else {
+        return Ok(());
+    };
+    if !known_hands.get(seat).copied().unwrap_or(false) {
+        return Ok(());
+    }
+    let describe = || serde_json::to_string(event).unwrap_or_else(|_| format!("{event:?}"));
+    let offered = &decision_points[seat];
+    if offered.is_empty() {
+        return Err(format!(
+            "seat {seat} has no decision point but chose {}",
+            describe()
+        ));
+    }
+    if offered.iter().any(|action| matches(action, event)) {
+        return Ok(());
+    }
+    let legal: Vec<String> = offered.iter().map(Action::to_mjai).collect();
+    Err(format!(
+        "seat {seat} chose {}, which is not among its legal actions [{}]",
+        describe(),
+        legal.join(", ")
+    ))
+}
