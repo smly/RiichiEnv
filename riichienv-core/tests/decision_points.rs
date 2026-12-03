@@ -9,6 +9,7 @@ use riichienv_core::action::{Action, ActionType};
 use riichienv_core::replay::MjaiEvent;
 use riichienv_core::rule::GameRule;
 use riichienv_core::state::GameState;
+use riichienv_core::state_3p::GameState3P;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -238,4 +239,29 @@ fn win_actions_name_their_target_in_mjai() {
     let ron = Action::new(ActionType::Ron, Some(53), vec![], Some(2)).with_target(0);
     let mjai: Value = serde_json::from_str(&ron.to_mjai()).unwrap();
     assert_eq!(mjai, json!({"type": "hora", "actor": 2, "target": 0}));
+}
+
+/// Live three-player game: only our hand is known. An opponent's kita still lets us
+/// ron the North with kokushi, though its hidden hand holds no North to remove.
+#[test]
+fn hidden_kita_can_be_ronned() {
+    let hidden = vec!["?"; 13];
+    let ours: Vec<&str> = "1m 9m 1p 9p 1s 9s E S W P F C C".split(' ').collect();
+    let events = [
+        json!({"type": "start_game", "id": 1}),
+        json!({
+            "type": "start_kyoku", "bakaze": "E", "kyoku": 1, "honba": 0, "kyotaku": 0,
+            "oya": 0, "scores": [35000, 35000, 35000], "dora_marker": "5p",
+            "tehais": [hidden.clone(), ours, hidden],
+        }),
+        tsumo(0, "?"),
+        json!({"type": "kita", "actor": 0}),
+        hora(1, 0),
+    ];
+    let mut state = GameState3P::new(4, false, None, 0, GameRule::default_mjsoul());
+    for (i, event) in events.iter().enumerate() {
+        let parsed: MjaiEvent = serde_json::from_value(event.clone()).unwrap();
+        state.apply_mjai_event(parsed);
+        assert_eq!(state.last_error, None, "event {i}: {event}");
+    }
 }

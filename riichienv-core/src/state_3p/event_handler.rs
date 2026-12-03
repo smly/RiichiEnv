@@ -371,6 +371,12 @@ impl GameState3PEventHandler for GameState3P {
                     let tile = self.players[actor].hand.remove(idx);
                     self.players[actor].kita_tiles.push(tile);
                     kita_tile = Some(tile);
+                } else if !self.known_hands[actor] {
+                    // A hidden hand holds `?` tiles, but the table saw a North set aside:
+                    // the other seats may still ron it.
+                    let tile = north_id * 4;
+                    self.players[actor].kita_tiles.push(tile);
+                    kita_tile = Some(tile);
                 }
                 // Kita can be ronned; populate current_claims for reaction phase
                 let np = self.players.len() as u8;
