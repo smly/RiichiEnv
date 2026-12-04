@@ -145,6 +145,7 @@ impl GameState3P {
     /// Clear logs and event counters in preparation for a new game.
     /// Call `_initialize_round()` afterwards to set up the first round.
     pub fn reset(&mut self) {
+        self.last_error = None;
         self.mjai_log = Vec::new();
         self.mjai_log_per_player = Default::default();
         self.player_event_counts = [0; NP];
@@ -298,6 +299,7 @@ impl GameState3P {
     }
 
     pub fn step(&mut self, actions: &HashMap<u8, Action>) {
+        self.last_error = None;
         if self.is_done {
             return;
         }

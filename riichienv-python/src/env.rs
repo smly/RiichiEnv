@@ -375,6 +375,13 @@ impl RiichiEnv {
     pub fn get_is_done(&self) -> bool {
         with_variant!(self, |s| s.is_done)
     }
+
+    /// Why the last `step` ended the round early, e.g. an illegal action.
+    /// `None` while the game is running normally.
+    #[getter]
+    pub fn get_last_error(&self) -> Option<String> {
+        with_variant!(self, |s| s.last_error.clone())
+    }
     #[setter]
     pub fn set_is_done(&mut self, v: bool) {
         with_variant_mut!(self, |s| s.is_done = v);
