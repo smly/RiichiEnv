@@ -77,25 +77,46 @@ The dealer's 14 starting tiles have no real winning tile, but some yakuman depen
 
 ## Kan Dora Reveal Timing
 
-The usual MJAI event order depends on the type of kan.
+In both presets, the type of kan determines whether its dora counts when the player wins on the replacement tile (rinshan).
 
-**Ankan (closed kan):**
+| Successful kan | Does its dora count on a rinshan win? | MJAI sequence for an ordinary discard |
+|----------------|:------------------------------------:|---------------------------------------|
+| Ankan (closed kan) | Yes | `ankan` → `dora` → `tsumo` → `dahai` |
+| Daiminkan (open kan) or kakan (added kan) | No | `daiminkan` / `kakan` → `tsumo` → `dora` → `dahai` |
 
-Event order: `ankan` → `dora` → `tsumo`
+These sequences assume no earlier kan indicator is pending. In MJAI, `tsumo` records the draw. A win on that tile produces `tsumo` → `hora`. A riichi declaration on the replacement draw after an ankan inserts `reach` before `dahai`.
 
-The kan dora indicator is revealed immediately after the ankan declaration, before the rinshan tsumo draw. This means the new kan dora **applies** to a rinshan tsumo win.
+### Does the previous kan dora count for ron on kakan or kita?
 
-**Daiminkan / Kakan (open kan):**
+After drawing the replacement tile for a daiminkan or kakan, the player may declare a kakan or, in sanma, extract North (kita) before discarding. Either declaration can use a tile the player already held. At this point the **previous kan's indicator** is still pending.
 
-Event order: `daiminkan`/`kakan` → `tsumo` → `dora` → `dahai`
+| Preset | If an opponent claims ron | If nobody claims ron |
+|--------|---------------------------|----------------------|
+| Tenhou | Score ron with the indicator still hidden | Check for ron → reveal the indicator → draw |
+| Mahjong Soul | Reveal the indicator → score ron with it | Reveal the indicator → check for ron → draw |
 
-The rinshan draw occurs first, then the kan dora indicator is revealed before the next discard. This means the new kan dora does **not** apply to a rinshan tsumo win from an open kan.
+A successful kakan leaves its *own* indicator pending. Kita adds no new indicator.
 
-If an open kan is followed by a kakan or kita before the next discard, the Tenhou preset keeps the previous indicator hidden during the ron decision. If everyone passes, the indicator becomes visible before the next replacement draw. The Mahjong Soul preset reveals it at the declaration.
+### Does kita end the hand after four kans?
 
-In Tenhou sanma, a kita after four kans by multiple players can end the hand. If the fourth indicator is already visible when kita is declared, an unclaimed kita triggers a four-kan abortive draw. If the indicator is still pending, it is revealed and the player takes a replacement draw.
+In sanma, ron on the extracted North takes priority under both presets. When one player owns all four kans, an unclaimed kita gives its declarer a replacement draw.
 
-The Mahjong Soul preset proceeds to the replacement draw after an unclaimed kita in both cases.
+When **two or more players** made the four kans, Tenhou can end the hand in a four-kan abortive draw (suukansansen). The fourth kan indicator must already be visible **when kita is declared**.
+
+```mermaid
+stateDiagram-v2
+    state "No ron on North" as Unclaimed
+    state "Fourth kan indicator" as Indicator
+    state "Draw a replacement tile" as Draw
+    state "Four-kan abortive draw" as Abort
+
+    Unclaimed --> Draw : Mahjong Soul
+    Unclaimed --> Indicator : Tenhou
+    Indicator --> Draw : Pending at declaration
+    Indicator --> Abort : Visible at declaration
+```
+
+The replacement tile can win the hand or be another North to extract. After riichi, only a newly drawn North can be extracted. If play reaches a discard and nobody claims ron on it, the hand ends in a four-kan abortive draw.
 
 ## Platform-Specific Rule Presets
 
@@ -110,6 +131,7 @@ Differences in standard ranked match rules across major platforms.
 | `.is_daisuushii_double` | `False` | `True` |
 | `.yakuman_pao_is_liability_only` | `False` | `True` |
 | `.sanchaho_is_draw` | `True` | `False` |
+| `.dealer_first_discard_is_tedashi` | `False` | `True` |
 | `.heavenly_hand_picks_best_win_tile` | `False` | `True` |
 | `.chankan_precedes_pending_kan_dora` | `True` | `False` |
 | `.kita_ron_precedes_pending_kan_dora` | `True` | `False` |
