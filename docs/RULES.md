@@ -90,18 +90,18 @@ These sequences assume no earlier kan indicator is pending. In MJAI, `tsumo` rec
 
 After drawing the replacement tile for a daiminkan or kakan, the player may declare a kakan or, in sanma, extract North (kita) before discarding. Either declaration can use a tile the player already held. At this point the **previous kan's indicator** is still pending.
 
-| Preset | If an opponent claims ron | If nobody claims ron |
-|--------|---------------------------|----------------------|
-| Tenhou | Score ron with the indicator still hidden | Check for ron → reveal the indicator → draw |
-| Mahjong Soul | Reveal the indicator → score ron with it | Reveal the indicator → check for ron → draw |
+| Preset | Order from declaration to replacement draw |
+|--------|--------------------------------------------|
+| Tenhou | Declare kakan or kita → check for ron → reveal the previous kan's indicator → draw a replacement tile |
+| Mahjong Soul | Declare kakan or kita → reveal the previous kan's indicator → check for ron → draw a replacement tile |
 
-A successful kakan leaves its *own* indicator pending. Kita adds no new indicator.
+A ron ends the sequence at the check. The previous kan dora counts for that win only on Mahjong Soul. A successful kakan leaves its *own* indicator pending. Kita adds no new indicator.
 
 ### Does kita end the hand after four kans?
 
 In sanma, ron on the extracted North takes priority under both presets. When one player owns all four kans, an unclaimed kita gives its declarer a replacement draw.
 
-When **two or more players** made the four kans, Tenhou can end the hand in a four-kan abortive draw (suukansansen). The fourth kan indicator must already be visible **when kita is declared**.
+When **two or more players** made the four kans, Tenhou can end the hand in a four-kan abortive draw (四槓散了, suukansanra). The fourth kan indicator must already be visible **when kita is declared**.
 
 ```mermaid
 stateDiagram-v2
@@ -117,6 +117,8 @@ stateDiagram-v2
 ```
 
 The replacement tile can win the hand or be another North to extract. After riichi, only a newly drawn North can be extracted. If play reaches a discard and nobody claims ron on it, the hand ends in a four-kan abortive draw.
+
+RiichiEnv writes `suukansanra` as the MJAI `ryukyoku` reason for a four-kan draw in both 3P and 4P. Older logs may use `suukansansen` for the same draw.
 
 ## Platform-Specific Rule Presets
 
