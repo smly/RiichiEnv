@@ -1,5 +1,6 @@
 use crate::action::{Action, ActionType};
 use crate::parser::tid_to_mjai;
+use crate::replay::mjai_replay::FOUR_KAN_DRAW;
 use serde_json::Value;
 
 use super::GameState3P;
@@ -119,7 +120,7 @@ impl GameState3P {
     pub(crate) fn kita_can_abort(&self, no_pending_indicator: bool) -> bool {
         self.rule.kita_after_fourth_kan_aborts
             && no_pending_indicator
-            && self.abortive_draw_reason() == Some("suukansansen")
+            && self.abortive_draw_reason() == Some(FOUR_KAN_DRAW)
     }
 
     pub(super) fn finish_unclaimed_kita(&mut self, pid: u8) {
@@ -127,7 +128,7 @@ impl GameState3P {
             player.ippatsu_cycle = false;
         }
         if std::mem::take(&mut self.abort_on_unclaimed_kita) {
-            self._trigger_ryukyoku("suukansansen");
+            self._trigger_ryukyoku(FOUR_KAN_DRAW);
         } else {
             self.resolve_kita_rinshan(pid);
         }

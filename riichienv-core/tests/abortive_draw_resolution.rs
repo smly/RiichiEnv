@@ -103,9 +103,20 @@ macro_rules! regression_tests {
                 assert!(
                     events(&s.mjai_log)
                         .iter()
-                        .any(|e| e["reason"] == "suukansansen"),
+                        .any(|e| e["reason"] == "suukansanra"),
                     "four kans were bypassed after all-pass"
                 );
+            }
+
+            #[test]
+            fn legacy_four_kan_reason_emits_suukansanra() {
+                let mut s = fresh();
+                s.players[0].score_delta = -1000;
+                s.players[1].score_delta = 1000;
+                s._trigger_ryukyoku("suukansansen");
+                let ev = events(&s.mjai_log);
+                assert_eq!(ev[0]["reason"], "suukansanra");
+                assert_eq!(ev[0]["deltas"], serde_json::json!(vec![0; $np]));
             }
 
             #[test]
@@ -123,7 +134,7 @@ macro_rules! regression_tests {
                 assert!(
                     events(&s.mjai_log)
                         .iter()
-                        .any(|e| e["reason"] == "suukansansen"),
+                        .any(|e| e["reason"] == "suukansanra"),
                     "pon delayed four-kan abort"
                 );
             }
@@ -240,7 +251,7 @@ macro_rules! regression_tests {
                 assert!(
                     events(&s.mjai_log)
                         .iter()
-                        .any(|e| e["reason"] == "suukansansen")
+                        .any(|e| e["reason"] == "suukansanra")
                 );
             }
 
@@ -448,7 +459,7 @@ macro_rules! regression_tests {
                 assert_eq!(s.oya, 0);
                 let ev = events(&s.mjai_log);
                 assert!(
-                    ev.iter().any(|e| e["reason"] == "suukansansen"
+                    ev.iter().any(|e| e["reason"] == "suukansanra"
                         && e["deltas"] == serde_json::json!(vec![0; $np]))
                 );
             }
@@ -841,7 +852,7 @@ fn unclaimed_kita_aborts_before_replacement_only_after_fourth_indicator() {
             assert_eq!(ev[0]["type"], "kita");
             if abort_on_kita {
                 assert_eq!(ev[1]["type"], "ryukyoku");
-                assert_eq!(ev[1]["reason"], "suukansansen");
+                assert_eq!(ev[1]["reason"], "suukansanra");
                 assert_eq!(ev[1]["deltas"], serde_json::json!([0, 0, 0]));
                 assert_eq!(s.wall.rinshan_draw_count, 4);
             } else {
@@ -866,7 +877,7 @@ fn unclaimed_kita_aborts_before_replacement_only_after_fourth_indicator() {
                 assert!(s.last_error.is_none());
                 let after_discard = events(&s.mjai_log);
                 assert_eq!(after_discard[ev.len()]["type"], "dahai");
-                assert_eq!(after_discard[ev.len() + 1]["reason"], "suukansansen");
+                assert_eq!(after_discard[ev.len() + 1]["reason"], "suukansanra");
             }
         }
     }

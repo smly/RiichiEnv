@@ -7,6 +7,7 @@ use crate::observation::Observation;
 use crate::parser::tid_to_mjai;
 use crate::replay::Action as LogAction;
 use crate::replay::MjaiEvent;
+use crate::replay::mjai_replay::{FOUR_KAN_DRAW, canonical_draw_reason};
 use crate::rule::GameRule;
 use crate::types::{Conditions, INITIAL_HAND_SIZE, Meld, MeldType, WinResult, Wind};
 
@@ -1761,6 +1762,7 @@ impl GameState {
     }
 
     pub fn _trigger_ryukyoku(&mut self, reason: &str) {
+        let reason = canonical_draw_reason(reason);
         if reason == "sanchaho" {
             // Ron on the declaration discard prevents the riichi deposit,
             // including when three ron claims end in an abortive draw.
@@ -1888,7 +1890,7 @@ impl GameState {
             // An abortive draw itself transfers no points.
             let deltas: Vec<i32> = if matches!(
                 reason,
-                "kyushu_kyuhai" | "sufuurenta" | "suukansansen" | "suucha_riichi" | "sanchaho"
+                "kyushu_kyuhai" | "sufuurenta" | FOUR_KAN_DRAW | "suucha_riichi" | "sanchaho"
             ) {
                 vec![0; NP]
             } else {
@@ -1947,12 +1949,12 @@ impl GameState {
             }
         }
 
-        // 2. Suukansansen (4 Kans)
+        // 2. Four kans by multiple players
         let kan_counts = self.kan_counts();
         if kan_counts.iter().sum::<usize>() >= 4
             && kan_counts.iter().filter(|&&count| count > 0).count() > 1
         {
-            return Some("suukansansen");
+            return Some(FOUR_KAN_DRAW);
         }
 
         // 3. Suucha Riichi (Four Riichis)

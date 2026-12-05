@@ -1340,13 +1340,13 @@ class TestReplayMatchesLivePlay:
             assert (log[i]["actor"], log[i]["target"]) == (2, 1)
         elif preset == "tenhou":
             assert types[i] == "ryukyoku"
-            assert log[i]["reason"] == "suukansansen"
+            assert log[i]["reason"] == "suukansanra"
         elif take_tsumo:
             assert types[i : i + 2] == ["tsumo", "hora"]
             assert (log[i]["pai"], log[i + 1]["actor"], log[i + 1]["target"]) == ("1m", 1, 1)
         else:
             assert types[i : i + 3] == ["tsumo", "dahai", "ryukyoku"]
-            assert log[i + 2]["reason"] == "suukansansen"
+            assert log[i + 2]["reason"] == "suukansanra"
         assert live[2][-1][0] == response
         assert _replay_decisions(log, preset) == live
 

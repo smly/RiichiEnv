@@ -61,6 +61,16 @@ impl KyokuIterator {
     }
 }
 
+pub(crate) const FOUR_KAN_DRAW: &str = "suukansanra";
+
+/// Older RiichiEnv callers may still pass the previous four-kan draw reason.
+pub(crate) fn canonical_draw_reason(reason: &str) -> &str {
+    match reason {
+        "suukansansen" => FOUR_KAN_DRAW,
+        _ => reason,
+    }
+}
+
 // MJAI Event Definitions
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(tag = "type")]

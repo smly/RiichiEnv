@@ -8,6 +8,7 @@ use crate::observation_3p::Observation3P;
 use crate::parser::tid_to_mjai;
 use crate::replay::Action as LogAction;
 use crate::replay::MjaiEvent;
+use crate::replay::mjai_replay::{FOUR_KAN_DRAW, canonical_draw_reason};
 use crate::rule::GameRule;
 use crate::types::{Conditions, INITIAL_HAND_SIZE, Meld, MeldType, WinResult, Wind};
 pub mod event_handler;
@@ -1712,6 +1713,7 @@ impl GameState3P {
     }
 
     pub fn _trigger_ryukyoku(&mut self, reason: &str) {
+        let reason = canonical_draw_reason(reason);
         self._accept_riichi();
 
         let mut tenpai = [false; NP];
@@ -1830,7 +1832,7 @@ impl GameState3P {
             ev.insert("reason".to_string(), Value::String(final_reason.clone()));
             // Riichi deposits were already recorded by reach_accepted.
             // An abortive draw itself transfers no points.
-            let deltas: Vec<i32> = if matches!(reason, "kyushu_kyuhai" | "suukansansen") {
+            let deltas: Vec<i32> = if matches!(reason, "kyushu_kyuhai" | FOUR_KAN_DRAW) {
                 vec![0; NP]
             } else {
                 self.players.iter().map(|p| p.score_delta).collect()
@@ -1873,12 +1875,12 @@ impl GameState3P {
         // Sufuurenta requires all 4 players to discard the same wind tile.
         // With only 3 players this rule does not apply (MjSoul 3P confirmed).
 
-        // 2. Suukansansen (4 Kans)
+        // 2. Four kans by multiple players
         let kan_counts = self.kan_counts();
         if kan_counts.iter().sum::<usize>() >= 4
             && kan_counts.iter().filter(|&&count| count > 0).count() > 1
         {
-            return Some("suukansansen");
+            return Some(FOUR_KAN_DRAW);
         }
 
         // 3. Suucha Riichi (All Riichis) - disabled in 3P
