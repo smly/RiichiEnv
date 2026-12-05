@@ -362,6 +362,18 @@ if obs is not None:
         print(a.to_mjai())  # e.g. pon, pass
 ```
 
+#### Checking actions with `validate_actions`
+
+By default both methods take every action as given. Construct the env with `validate_actions=True` to check each action of a seat whose hand is known (no `?` tiles in its `start_kyoku` hand) against the legal actions that seat was offered. A violation is reported in `last_error`, and the event is still applied. The check generates the legal actions of every seat to move, so leave it off for training data generation and online inference.
+
+```python
+env = RiichiEnv(game_mode="4p-red-half", validate_actions=True)
+for event in mjai_events:
+    env.apply_event(event)
+    if env.last_error is not None:
+        print(env.last_error)  # e.g. seat 3 chose a hora it was not offered
+```
+
 ## 🛠 Development
 
 For more architectural details and contribution guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md) and [DEVELOPMENT_GUIDE.md](docs/DEVELOPMENT_GUIDE.md).

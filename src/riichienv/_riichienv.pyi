@@ -90,10 +90,20 @@ class ActionType:
 
 class Action:
     action_type: ActionType
-    tile: int
+    tile: int | None
     consume_tiles: list[int]
+    actor: int | None
+    target: int | None
+    """For a win, the seat that dealt the winning tile (the winner itself for a tsumo)."""
 
-    def __init__(self, action_type: ActionType, tile: int = 0, consume_tiles: list[int] = []): ...
+    def __init__(
+        self,
+        type: ActionType = ActionType.PASS,  # noqa: A002
+        tile: int | None = None,
+        consume_tiles: list[int] = [],
+        actor: int | None = None,
+        target: int | None = None,
+    ): ...
     def to_dict(self) -> dict[str, Any]: ...
     def to_mjai(self) -> str: ...
 
@@ -102,6 +112,7 @@ class Action3P:
     tile: int | None
     consume_tiles: list[int]
     actor: int | None
+    target: int | None
 
     def __init__(
         self,
@@ -109,6 +120,7 @@ class Action3P:
         tile: int | None = None,
         consume_tiles: list[int] = [],
         actor: int | None = None,
+        target: int | None = None,
     ): ...
     def to_dict(self) -> dict[str, Any]: ...
     def to_mjai(self) -> str: ...
@@ -815,7 +827,10 @@ class RiichiEnv:
         seed: int | None = None,
         round_wind: int | None = None,
         rule: GameRule | None = None,
+        validate_actions: bool = False,
     ) -> None: ...
+    @property
+    def validate_actions(self) -> bool: ...
     @property
     def game_mode(self) -> int: ...
     def scores(self) -> list[int]: ...

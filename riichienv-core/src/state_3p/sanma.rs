@@ -60,12 +60,10 @@ impl GameState3P {
         // Check other players for chankan-style ron on kita
         let (chankan_ronners, shape_only) = self._kita_ron_candidates(pid, tile);
         for &i in &chankan_ronners {
-            self.current_claims.entry(i).or_default().push(Action::new(
-                ActionType::Ron,
-                Some(tile),
-                vec![],
-                Some(i),
-            ));
+            self.current_claims
+                .entry(i)
+                .or_default()
+                .push(Action::new(ActionType::Ron, Some(tile), vec![], Some(i)).with_target(pid));
         }
         // Like a normal discard, a completed shape without a yaku causes
         // temporary furiten even though Ron is not offered.

@@ -54,12 +54,10 @@ impl GameStateLegalActions for GameState {
                 );
                 let res = calc.calc(tile, self.wall.dora_indicators.clone(), vec![], Some(cond));
                 if res.is_win && (res.yakuman || res.han >= 1) {
-                    legals.push(Action::new(
-                        ActionType::Tsumo,
-                        Some(tile),
-                        vec![],
-                        Some(pid),
-                    ));
+                    legals.push(
+                        Action::new(ActionType::Tsumo, Some(tile), vec![], Some(pid))
+                            .with_target(pid),
+                    );
                 }
             }
 
@@ -310,7 +308,9 @@ impl GameStateLegalActions for GameState {
             if !is_furiten {
                 let res = calc.calc(tile, self.wall.dora_indicators.clone(), vec![], Some(cond));
                 if res.is_win {
-                    legals.push(Action::new(ActionType::Ron, Some(tile), vec![], Some(i)));
+                    legals.push(
+                        Action::new(ActionType::Ron, Some(tile), vec![], Some(i)).with_target(pid),
+                    );
                 } else if res.has_win_shape {
                     missed_agari = true;
                 }
