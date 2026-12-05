@@ -90,12 +90,26 @@ These sequences assume no earlier kan indicator is pending. In MJAI, `tsumo` rec
 
 After drawing the replacement tile for a daiminkan or kakan, the player may declare a kakan or, in sanma, extract North (kita) before discarding. Either declaration can use a tile the player already held. At this point the **previous kan's indicator** is still pending.
 
-| Preset | Order from declaration to replacement draw |
-|--------|--------------------------------------------|
-| Tenhou | Declare kakan or kita → check for ron → reveal the previous kan's indicator → draw a replacement tile |
-| Mahjong Soul | Declare kakan or kita → reveal the previous kan's indicator → check for ron → draw a replacement tile |
+| Preset | Previous kan's indicator at the ron check | Does its dora count on ron? |
+|--------|-------------------------------------------|:---------------------------:|
+| Tenhou | Still pending | No |
+| Mahjong Soul | Already revealed | Yes |
 
-A ron ends the sequence at the check. The previous kan dora counts for that win only on Mahjong Soul. A successful kakan leaves its *own* indicator pending. Kita adds no new indicator.
+```mermaid
+flowchart TD
+    Declare["Declare kakan or kita"] -->|Tenhou| TCheck{"Ron?"}
+    Declare -->|Mahjong Soul| MReveal["Reveal the previous indicator"]
+
+    TCheck -->|Yes| TRon["Score ron without the previous kan dora"]
+    TCheck -->|No| TReveal["Reveal the previous indicator"]
+    MReveal --> MCheck{"Ron?"}
+    MCheck -->|Yes| MRon["Score ron with the previous kan dora"]
+
+    TReveal --> Draw["Draw a replacement tile"]
+    MCheck -->|No| Draw
+```
+
+A successful kakan leaves its *own* indicator pending. Kita adds no new indicator.
 
 ### Does kita end the hand after four kans?
 
