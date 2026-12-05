@@ -1,6 +1,6 @@
 # Game Rules Configuration
 
-Detailed game mechanics can be configured using the `GameRule` struct.
+RiichiEnv includes rule presets for two online mahjong platforms, Tenhou (`GameRule.default_tenhou()`) and Mahjong Soul (`GameRule.default_mjsoul()`). You can also configure individual rules through `GameRule`.
 
 > [!NOTE]
 > Configurable rule options are still under development and not yet exhaustive. If you find missing rules or have suggestions for additional configuration options, please report them via [GitHub Issues #43](https://github.com/smly/RiichiEnv/issues/43).
@@ -9,7 +9,7 @@ Detailed game mechanics can be configured using the `GameRule` struct.
 
 When a winning hand includes a Pao-triggering Yakuman (Daisangen or Daisuushii), the Pao player shares payment responsibility with the deal-in player (Ron) or bears it alone (Tsumo).
 
-For a **single Pao Yakuman** (e.g., Daisangen only), both platforms behave identically:
+For a **single Pao Yakuman** such as Daisangen, the Tenhou and Mahjong Soul presets use the same payment rules.
 
 - **Ron**: The total is split 50/50 between the Pao player and the deal-in player.
 - **Tsumo**: The Pao player pays the full amount. Other players pay nothing.
@@ -77,7 +77,7 @@ The dealer's 14 starting tiles have no real winning tile, but some yakuman depen
 
 ## Kan Dora Reveal Timing
 
-In both presets, the type of kan determines whether its dora counts when the player wins on the replacement tile (rinshan).
+In the Tenhou and Mahjong Soul presets, the type of kan determines whether its dora counts when the player wins on the replacement tile (rinshan).
 
 | Successful kan | Does its dora count on a rinshan win? | MJAI sequence for an ordinary discard |
 |----------------|:------------------------------------:|---------------------------------------|
