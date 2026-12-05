@@ -9,6 +9,7 @@ pub mod yaku;
 mod yaku_3p;
 
 pub mod action;
+pub mod decision_point;
 pub mod game_variant;
 pub mod observation;
 pub mod observation_3p;

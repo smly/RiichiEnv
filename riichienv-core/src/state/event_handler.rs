@@ -1,4 +1,5 @@
-use crate::action::Phase;
+use crate::action::{ActionType, Phase};
+use crate::decision_point::{self, Effect};
 use crate::parser::mjai_to_tid;
 use crate::replay::{Action as LogAction, MjaiEvent};
 use crate::state::GameState;
@@ -10,12 +11,43 @@ fn parse_mjai_tile(s: &str) -> u8 {
 }
 
 pub trait GameStateEventHandler {
+    /// Apply an mjai event and update the open decision points. With
+    /// `validate_actions`, the action is checked against the chooser's decision point
+    /// and `last_error` holds the verdict.
     fn apply_mjai_event(&mut self, event: MjaiEvent);
+    /// Update the game state for an mjai event, without any check.
+    fn update_from_mjai_event(&mut self, event: MjaiEvent);
     fn apply_log_action(&mut self, action: &LogAction);
 }
 
 impl GameStateEventHandler for GameState {
     fn apply_mjai_event(&mut self, event: MjaiEvent) {
+        let verdict = if self.validate_actions {
+            let discarder = self.last_discard.map(|(seat, _)| seat as usize);
+            decision_point::check(&event, &self.known_hands, &self.decision_points, discarder)
+        } else {
+            Ok(())
+        };
+        let chooser = decision_point::chooser(&event);
+        let effect = decision_point::effect(&event);
+        if effect == Effect::Refresh {
+            self.pass_open_decision_points();
+        }
+        self.update_from_mjai_event(event);
+        match effect {
+            Effect::Clear => self.decision_points = Default::default(),
+            Effect::Keep => {
+                // An actor out of range is ignored here, as it was before decision points.
+                if let Some(offered) = chooser.and_then(|seat| self.decision_points.get_mut(seat)) {
+                    offered.clear();
+                }
+            }
+            Effect::Refresh => self.refresh_decision_points(),
+        }
+        self.last_error = verdict.err();
+    }
+
+    fn update_from_mjai_event(&mut self, event: MjaiEvent) {
         if matches!(
             &event,
             MjaiEvent::Pon { .. }
@@ -98,6 +130,7 @@ impl GameStateEventHandler for GameState {
                     p.score = scores[i];
                 });
                 for (i, hand_strs) in tehais.iter().enumerate() {
+                    self.known_hands[i] = decision_point::hand_is_known(hand_strs);
                     let mut hand = Vec::new();
                     for tile_str in hand_strs {
                         hand.push(parse_mjai_tile(tile_str));
@@ -120,6 +153,8 @@ impl GameStateEventHandler for GameState {
                 self.phase = Phase::WaitAct;
                 self.active_players = vec![actor as u8];
                 self.needs_tsumo = false;
+                self.is_rinshan_flag = self.is_after_kan;
+                self.is_after_kan = false;
             }
             MjaiEvent::Dahai {
                 actor,
@@ -137,6 +172,9 @@ impl GameStateEventHandler for GameState {
                     self.last_tedashis[actor] = Some(tile);
                 }
                 self.drawn_tile = None;
+                self.is_rinshan_flag = false;
+                // Own discard ends same-turn furiten.
+                self.players[actor].missed_agari_doujun = false;
                 self.turn_count += 1;
                 if self.turn_count >= self.players.len() as u32 {
                     self.is_first_turn = false;
@@ -154,11 +192,14 @@ impl GameStateEventHandler for GameState {
                 self.active_players.clear();
                 let mut claim_active = Vec::new();
                 for i in 0..np {
-                    if i == actor as u8 {
+                    if i == actor as u8 || !self.known_hands[i as usize] {
                         continue;
                     }
-                    let (legals, _missed) =
-                        self._get_claim_actions_for_player(i, actor as u8, tile);
+                    let (legals, missed) = self._get_claim_actions_for_player(i, actor as u8, tile);
+                    if missed {
+                        // A winning shape without a yaku: same-turn furiten, as in step().
+                        self.players[i as usize].missed_agari_doujun = true;
+                    }
                     if !legals.is_empty() {
                         claim_active.push(i);
                         self.current_claims.insert(i, legals);
@@ -285,9 +326,7 @@ impl GameStateEventHandler for GameState {
                     from_who: -1,
                     called_tile: Some(tile),
                 });
-                self.phase = Phase::WaitAct;
-                self.active_players = vec![actor as u8];
-                self.needs_tsumo = true;
+                self.await_rinshan();
             }
             MjaiEvent::Ankan { actor, consumed } => {
                 let mut tiles = Vec::new();
@@ -300,15 +339,16 @@ impl GameStateEventHandler for GameState {
                 }
                 self.players[actor].melds.push(Meld {
                     meld_type: MeldType::Ankan,
-                    tiles,
+                    tiles: tiles.clone(),
                     opened: false,
                     from_who: -1,
                     called_tile: None,
                 });
-                self.current_player = actor as u8;
-                self.phase = Phase::WaitAct;
-                self.active_players = vec![actor as u8];
-                self.needs_tsumo = true;
+                self.await_rinshan();
+                // Only a kokushi musou may rob a closed kan.
+                if let Some(&tile) = tiles.first() {
+                    self._open_kan_rob(actor as u8, tile, true);
+                }
             }
             MjaiEvent::Kakan { actor, pai } => {
                 let tile = parse_mjai_tile(&pai);
@@ -322,10 +362,8 @@ impl GameStateEventHandler for GameState {
                         break;
                     }
                 }
-                self.current_player = actor as u8;
-                self.phase = Phase::WaitAct;
-                self.active_players = vec![actor as u8];
-                self.needs_tsumo = true;
+                self.await_rinshan();
+                self._open_kan_rob(actor as u8, tile, false);
             }
             MjaiEvent::Reach { actor } => {
                 self.players[actor].riichi_stage = true;
@@ -812,6 +850,52 @@ impl GameStateEventHandler for GameState {
                 self.is_done = true;
             }
             _ => {}
+        }
+    }
+}
+
+impl GameState {
+    /// After a kan the kan player draws a replacement tile; until then no one decides.
+    fn await_rinshan(&mut self) {
+        self.phase = Phase::WaitAct;
+        self.active_players.clear();
+        self.current_player = u8::MAX;
+        self.needs_tsumo = true;
+        self.is_after_kan = true;
+    }
+
+    /// The game moved on, so every open decision point was passed. Passing on a ron is
+    /// furiten until the seat's next discard (and for the rest of the round in riichi),
+    /// as in `step()`.
+    fn pass_open_decision_points(&mut self) {
+        for (seat, offered) in self.decision_points.iter().enumerate() {
+            if offered.iter().any(|a| a.action_type == ActionType::Ron) {
+                let player = &mut self.players[seat];
+                player.missed_agari_doujun = true;
+                if player.riichi_declared {
+                    player.missed_agari_riichi = true;
+                }
+            }
+        }
+    }
+
+    /// Open a decision point for every seat with a known hand that the rules now ask
+    /// to act: the seat to move (only with `validate_actions`), or the seats that may
+    /// claim or rob a tile.
+    fn refresh_decision_points(&mut self) {
+        for seat in 0..self.players.len() {
+            let pid = seat as u8;
+            let deciding = !self.is_done
+                && self.known_hands[seat]
+                && match self.phase {
+                    Phase::WaitAct => self.validate_actions && self.current_player == pid,
+                    Phase::WaitResponse => self.active_players.contains(&pid),
+                };
+            self.decision_points[seat] = if deciding {
+                self._get_legal_actions_internal(pid)
+            } else {
+                Vec::new()
+            };
         }
     }
 }

@@ -70,6 +70,17 @@ pub struct GameState {
     pub rule: GameRule,
     pub last_error: Option<String>,
     pub is_after_kan: bool,
+    /// Event mode: check each action of a seat with a known hand against its decision
+    /// point and report a violation in `last_error`. Off by default: the check generates
+    /// the legal actions of every seat to move.
+    pub validate_actions: bool,
+    /// Event mode: whether each seat's hand is known (no `?` tiles in `start_kyoku`).
+    /// Only seats with known hands get decision points and have their actions checked.
+    pub known_hands: [bool; NP],
+    /// Event mode: each seat's open decision point, as the legal actions it was offered.
+    /// Empty when the seat has no decision to make. Without `validate_actions` only the
+    /// offers to claim or rob a tile are kept, since passing a ron is furiten.
+    pub decision_points: [Vec<Action>; NP],
 
     pub riichi_sutehais: [Option<u8>; NP], // Tile discarded when declaring riichi
     pub last_tedashis: [Option<u8>; NP],   // Last hand discard (not tsumogiri)
@@ -130,6 +141,9 @@ impl GameState {
             rule,
             last_error: None,
             is_after_kan: false,
+            validate_actions: false,
+            known_hands: [true; NP],
+            decision_points: Default::default(),
             riichi_sutehais: [None; NP],
             last_tedashis: [None; NP],
         };
@@ -453,12 +467,10 @@ impl GameState {
                         let tile = act.tile.or(act.consume_tiles.first().copied()).unwrap_or(0);
                         let chankan_ronners = self._kan_ron_candidates(pid, tile, true);
                         for &i in &chankan_ronners {
-                            self.current_claims.entry(i).or_default().push(Action::new(
-                                ActionType::Ron,
-                                Some(tile),
-                                vec![],
-                                Some(i),
-                            ));
+                            self.current_claims.entry(i).or_default().push(
+                                Action::new(ActionType::Ron, Some(tile), vec![], Some(i))
+                                    .with_target(pid),
+                            );
                         }
 
                         if !chankan_ronners.is_empty() {
@@ -519,12 +531,10 @@ impl GameState {
                         let tile = act.tile.or(act.consume_tiles.first().copied()).unwrap_or(0);
                         let chankan_ronners = self._kan_ron_candidates(pid, tile, false);
                         for &i in &chankan_ronners {
-                            self.current_claims.entry(i).or_default().push(Action::new(
-                                ActionType::Ron,
-                                Some(tile),
-                                vec![],
-                                Some(i),
-                            ));
+                            self.current_claims.entry(i).or_default().push(
+                                Action::new(ActionType::Ron, Some(tile), vec![], Some(i))
+                                    .with_target(pid),
+                            );
                         }
 
                         if !chankan_ronners.is_empty() {
@@ -1632,6 +1642,9 @@ impl GameState {
         wall: Option<Vec<u8>>,
         scores: Option<Vec<i32>>,
     ) {
+        // A self-played round sees every hand; event mode sets these per round.
+        self.known_hands = [true; NP];
+        self.decision_points = Default::default();
         let np = NP;
         self.oya = oya;
         self.kyoku_idx = oya;
@@ -2059,6 +2072,34 @@ impl GameState {
 }
 
 impl GameState {
+    /// Ask the other seats whether to rob the kan `kan_player` is making with `tile`
+    /// (chankan, or kokushi musou on an `is_ankan`). Opens their decision points and
+    /// returns `true` when any seat may ron. Seats whose hand is unknown are not asked.
+    pub(crate) fn _open_kan_rob(&mut self, kan_player: u8, tile: u8, is_ankan: bool) -> bool {
+        let ronners: Vec<u8> = self
+            ._kan_ron_candidates(kan_player, tile, is_ankan)
+            .into_iter()
+            .filter(|&seat| self.known_hands[seat as usize])
+            .collect();
+        if ronners.is_empty() {
+            return false;
+        }
+        self.current_claims.clear();
+        for &seat in &ronners {
+            self.current_claims.insert(
+                seat,
+                vec![
+                    Action::new(ActionType::Ron, Some(tile), vec![], Some(seat))
+                        .with_target(kan_player),
+                ],
+            );
+        }
+        self.active_players = ronners;
+        self.phase = Phase::WaitResponse;
+        self.last_discard = Some((kan_player, tile));
+        true
+    }
+
     /// Seats that may ron a kan declared by `pid` on `tile`.
     ///
     /// For `is_ankan`, only kokushi musou may ron and only when the rule

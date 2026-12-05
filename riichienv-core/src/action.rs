@@ -85,6 +85,10 @@ pub struct Action {
     pub tile: Option<u8>,
     pub consume_tiles: Vec<u8>,
     pub actor: Option<u8>,
+    /// For a win, the seat that dealt the winning tile: the discarder (or the kan or kita
+    /// player whose tile is robbed) for a ron, the winner itself for a tsumo.
+    #[serde(default)]
+    pub target: Option<u8>,
 }
 
 impl Action {
@@ -101,7 +105,13 @@ impl Action {
             tile,
             consume_tiles: sorted_consume,
             actor,
+            target: None,
         }
+    }
+
+    pub fn with_target(mut self, target: u8) -> Self {
+        self.target = Some(target);
+        self
     }
 
     pub fn to_mjai(&self) -> String {
@@ -126,6 +136,15 @@ impl Action {
             data.insert(
                 "actor".to_string(),
                 Value::Number(serde_json::Number::from(actor)),
+            );
+        }
+
+        if let Some(target) = self.target
+            && matches!(self.action_type, ActionType::Tsumo | ActionType::Ron)
+        {
+            data.insert(
+                "target".to_string(),
+                Value::Number(serde_json::Number::from(target)),
             );
         }
 
@@ -366,14 +385,18 @@ impl ActionEncoder {
 #[pymethods]
 impl Action {
     #[new]
-    #[pyo3(signature = (r#type=ActionType::Pass, tile=None, consume_tiles=vec![], actor=None))]
+    #[pyo3(signature = (r#type=ActionType::Pass, tile=None, consume_tiles=vec![], actor=None, target=None))]
     pub fn py_new(
         r#type: ActionType,
         tile: Option<u8>,
         consume_tiles: Vec<u8>,
         actor: Option<u8>,
+        target: Option<u8>,
     ) -> Self {
-        Self::new(r#type, tile, consume_tiles, actor)
+        Self {
+            target,
+            ..Self::new(r#type, tile, consume_tiles, actor)
+        }
     }
 
     #[pyo3(name = "to_dict")]
@@ -385,6 +408,7 @@ impl Action {
         let cons: Vec<u32> = self.consume_tiles.iter().map(|&x| x as u32).collect();
         dict.set_item("consume_tiles", cons)?;
         dict.set_item("actor", self.actor)?;
+        dict.set_item("target", self.target)?;
         Ok(dict.unbind().into())
     }
 
@@ -441,6 +465,16 @@ impl Action {
         self.actor = actor;
     }
 
+    #[getter]
+    fn get_target(&self) -> Option<u8> {
+        self.target
+    }
+
+    #[setter]
+    fn set_target(&mut self, target: Option<u8>) {
+        self.target = target;
+    }
+
     #[pyo3(name = "encode")]
     pub fn encode_py(&self) -> PyResult<i32> {
         self.encode().map_err(Into::into)
@@ -486,14 +520,15 @@ impl Action3P {
 #[pymethods]
 impl Action3P {
     #[new]
-    #[pyo3(signature = (r#type=ActionType::Pass, tile=None, consume_tiles=vec![], actor=None))]
+    #[pyo3(signature = (r#type=ActionType::Pass, tile=None, consume_tiles=vec![], actor=None, target=None))]
     pub fn py_new(
         r#type: ActionType,
         tile: Option<u8>,
         consume_tiles: Vec<u8>,
         actor: Option<u8>,
+        target: Option<u8>,
     ) -> Self {
-        Action3P(Action::new(r#type, tile, consume_tiles, actor))
+        Action3P(Action::py_new(r#type, tile, consume_tiles, actor, target))
     }
 
     #[pyo3(name = "encode")]
@@ -549,6 +584,16 @@ impl Action3P {
     #[setter]
     fn set_actor(&mut self, actor: Option<u8>) {
         self.0.actor = actor;
+    }
+
+    #[getter]
+    fn get_target(&self) -> Option<u8> {
+        self.0.target
+    }
+
+    #[setter]
+    fn set_target(&mut self, target: Option<u8>) {
+        self.0.target = target;
     }
 
     fn __repr__(&self) -> String {

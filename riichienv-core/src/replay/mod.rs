@@ -347,7 +347,10 @@ impl KyokuStepIterator {
             self.state.current_claims.clear();
             self.state.current_claims.insert(
                 i,
-                vec![EnvAction::new(ActionType::Ron, Some(tile), vec![], Some(i))],
+                vec![
+                    EnvAction::new(ActionType::Ron, Some(tile), vec![], Some(i))
+                        .with_target(declarer),
+                ],
             );
             self.state.last_discard = Some((declarer, tile));
 
@@ -915,7 +918,10 @@ impl KyokuStepIterator3P {
             self.state.current_claims.clear();
             self.state.current_claims.insert(
                 i,
-                vec![EnvAction::new(ActionType::Ron, Some(tile), vec![], Some(i))],
+                vec![
+                    EnvAction::new(ActionType::Ron, Some(tile), vec![], Some(i))
+                        .with_target(declarer),
+                ],
             );
             self.state.last_discard = Some((declarer, tile));
 

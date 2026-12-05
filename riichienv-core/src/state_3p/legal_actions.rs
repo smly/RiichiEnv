@@ -57,12 +57,10 @@ impl GameState3PLegalActions for GameState3P {
                 );
                 let res = calc.calc(tile, self.wall.dora_indicators.clone(), vec![], Some(cond));
                 if res.is_win && (res.yakuman || res.han >= 1) {
-                    legals.push(Action::new(
-                        ActionType::Tsumo,
-                        Some(tile),
-                        vec![],
-                        Some(pid),
-                    ));
+                    legals.push(
+                        Action::new(ActionType::Tsumo, Some(tile), vec![], Some(pid))
+                            .with_target(pid),
+                    );
                 }
             }
 
@@ -258,7 +256,7 @@ impl GameState3PLegalActions for GameState3P {
         legals
     }
 
-    fn _get_claim_actions_for_player(&self, i: u8, _pid: u8, tile: u8) -> (Vec<Action>, bool) {
+    fn _get_claim_actions_for_player(&self, i: u8, pid: u8, tile: u8) -> (Vec<Action>, bool) {
         let mut legals = Vec::new();
         let mut missed_agari = false;
         let i_us = i as usize;
@@ -312,7 +310,9 @@ impl GameState3PLegalActions for GameState3P {
             if !is_furiten {
                 let res = calc.calc(tile, self.wall.dora_indicators.clone(), vec![], Some(cond));
                 if res.is_win {
-                    legals.push(Action::new(ActionType::Ron, Some(tile), vec![], Some(i)));
+                    legals.push(
+                        Action::new(ActionType::Ron, Some(tile), vec![], Some(i)).with_target(pid),
+                    );
                 } else if res.has_win_shape {
                     missed_agari = true;
                 }
