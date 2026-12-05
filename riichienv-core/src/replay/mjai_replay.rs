@@ -538,20 +538,21 @@ impl MjaiReplay {
                 let hu_tile_id = if let Some(p) = pai {
                     parse_mjai_tile(&p)
                 } else {
-                    // Try to infer from last action
-                    // If Tsumo (actor == target), last action should be DealTile for actor
-                    // If Ron (actor != target), last action should be DiscardTile
-                    // Simplifying assumption: look at last action
-                    if let Some(last_action) = builder.actions.last() {
-                        match last_action {
-                            Action::DealTile { tile, .. } => *tile,
-                            Action::DiscardTile { tile, .. } => *tile,
-                            // Check for AddGang too (Chankan)?
-                            Action::AnGangAddGang { tiles, .. } => tiles[0], // AddGang
-                            _ => 0, // Fallback, though ideally shouldn't happen
+                    // A kan dora reveal can intervene between the winning tile and hora.
+                    let source = builder
+                        .actions
+                        .iter()
+                        .rev()
+                        .find(|a| !matches!(a, Action::Dora { .. }));
+                    match source {
+                        Some(Action::DealTile { tile, .. } | Action::DiscardTile { tile, .. }) => {
+                            *tile
                         }
-                    } else {
-                        0
+                        Some(Action::AnGangAddGang { tiles, .. }) => {
+                            tiles.first().copied().unwrap_or(0)
+                        }
+                        Some(Action::BaBei { .. }) => parse_mjai_tile("N"),
+                        _ => 0,
                     }
                 };
 
@@ -601,6 +602,7 @@ impl MjaiReplay {
                 builder.pending_hule.push(hule_data);
             }
             MjaiEvent::Kita { actor } => {
+                builder.has_calls = true;
                 builder.actions.push(Action::BaBei {
                     seat: actor,
                     moqie: false,
