@@ -163,6 +163,23 @@ def test_validate_actions_reports_an_illegal_action() -> None:
     assert not env.validate_actions
 
 
+def test_a_call_must_claim_the_last_discard() -> None:
+    pon = CHANKAN[4]
+    assert pon["type"] == "pon" and pon["target"] == 0
+    env = _replay(CHANKAN[:4])
+    env.apply_event(dict(pon, target=2))  # seat 0 discarded the 6p, not seat 2
+    assert env.last_error is not None and "seat 1" in env.last_error
+
+
+@pytest.mark.parametrize("validate", [False, True])
+@pytest.mark.parametrize("game_mode, seat", [("4p-red-half", 4), ("3p-red-half", 3)])
+def test_a_win_by_an_unknown_seat_does_not_panic(game_mode: str, seat: int, validate: bool) -> None:
+    env = RiichiEnv(game_mode=game_mode, validate_actions=validate)
+    env.apply_event(_hora(seat, 0))
+    env = RiichiEnv(game_mode=game_mode, validate_actions=validate)
+    env.observe_event(_hora(seat, 0), 0)
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_self_play_scores_every_winner(case: str) -> None:
     script, decision, winners = CASES[case]

@@ -253,6 +253,31 @@ fn an_action_outside_the_decision_point_sets_last_error() {
 }
 
 #[test]
+fn a_call_must_claim_the_last_discard() {
+    let (script, _, _) = chankan();
+    let pon = script[4].clone();
+    assert_eq!(pon["type"], "pon");
+    let mut state = replay(&script[..4]);
+    let mut wrong = pon.clone();
+    wrong["target"] = json!(2);
+    state.apply_mjai_event(serde_json::from_value(wrong).unwrap());
+    let error = state.last_error.expect("seat 2 did not discard the 6p");
+    assert!(error.contains("seat 1"), "{error}");
+}
+
+#[test]
+fn a_win_by_an_unknown_seat_does_not_panic() {
+    for validate in [false, true] {
+        let mut state = GameState::new(1, false, None, 0, GameRule::default_mjsoul());
+        state.validate_actions = validate;
+        state.apply_mjai_event(serde_json::from_value(hora(4, 0)).unwrap());
+        let mut state = GameState3P::new(4, false, None, 0, GameRule::default_mjsoul());
+        state.validate_actions = validate;
+        state.apply_mjai_event(serde_json::from_value(hora(3, 0)).unwrap());
+    }
+}
+
+#[test]
 fn actions_are_not_checked_unless_validation_is_on() {
     let (mut script, discard, _) = ron_on_5p(false);
     script.push(discard);

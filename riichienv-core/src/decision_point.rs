@@ -64,6 +64,16 @@ pub fn chooser(event: &MjaiEvent) -> Option<usize> {
     }
 }
 
+/// The seat whose discard `event` claims, for `chi`, `pon` and `daiminkan`.
+fn claimed_from(event: &MjaiEvent) -> Option<usize> {
+    match event {
+        MjaiEvent::Chi { target, .. }
+        | MjaiEvent::Pon { target, .. }
+        | MjaiEvent::Kan { target, .. } => Some(*target),
+        _ => None,
+    }
+}
+
 /// Whether a hand dealt in `start_kyoku` is visible, i.e. has no `?` tiles.
 pub fn hand_is_known(tehai: &[String]) -> bool {
     tehai.iter().all(|tile| mjai_to_tid(tile).is_some())
@@ -109,11 +119,13 @@ pub fn matches(action: &Action, event: &MjaiEvent) -> bool {
     }
 }
 
-/// Check `event` against the decision point of the seat that chose it.
+/// Check `event` against the decision point of the seat that chose it. `discarder` is
+/// the seat that made the last discard, the only one a call may claim from.
 pub fn check(
     event: &MjaiEvent,
     known_hands: &[bool],
     decision_points: &[Vec<Action>],
+    discarder: Option<usize>,
 ) -> Result<(), String> {
     let Some(seat) = chooser(event) else {
         return Ok(());
@@ -126,6 +138,14 @@ pub fn check(
     if offered.is_empty() {
         return Err(format!(
             "seat {seat} has no decision point but chose {}",
+            describe()
+        ));
+    }
+    if let Some(target) = claimed_from(event)
+        && discarder != Some(target)
+    {
+        return Err(format!(
+            "seat {seat} chose {}, but the last discard was not made by seat {target}",
             describe()
         ));
     }

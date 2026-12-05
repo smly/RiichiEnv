@@ -24,7 +24,8 @@ pub trait GameState3PEventHandler {
 impl GameState3PEventHandler for GameState3P {
     fn apply_mjai_event(&mut self, event: MjaiEvent) {
         let verdict = if self.validate_actions {
-            decision_point::check(&event, &self.known_hands, &self.decision_points)
+            let discarder = self.last_discard.map(|(seat, _)| seat as usize);
+            decision_point::check(&event, &self.known_hands, &self.decision_points, discarder)
         } else {
             Ok(())
         };
@@ -37,8 +38,9 @@ impl GameState3PEventHandler for GameState3P {
         match effect {
             Effect::Clear => self.decision_points = Default::default(),
             Effect::Keep => {
-                if let Some(seat) = chooser {
-                    self.decision_points[seat].clear();
+                // An actor out of range is ignored here, as it was before decision points.
+                if let Some(offered) = chooser.and_then(|seat| self.decision_points.get_mut(seat)) {
+                    offered.clear();
                 }
             }
             Effect::Refresh => self.refresh_decision_points(),
