@@ -69,11 +69,16 @@ pub struct GameState3P {
     pub rule: GameRule,
     pub last_error: Option<String>,
     pub is_after_kan: bool,
+    /// Event mode: check each action of a seat with a known hand against its decision
+    /// point and report a violation in `last_error`. Off by default: the check generates
+    /// the legal actions of every seat to move.
+    pub validate_actions: bool,
     /// Event mode: whether each seat's hand is known (no `?` tiles in `start_kyoku`).
     /// Only seats with known hands get decision points and have their actions checked.
     pub known_hands: [bool; NP],
     /// Event mode: each seat's open decision point, as the legal actions it was offered.
-    /// Empty when the seat has no decision to make.
+    /// Empty when the seat has no decision to make. Without `validate_actions` only the
+    /// offers to claim or rob a tile are kept, since passing a ron is furiten.
     pub decision_points: [Vec<Action>; NP],
 
     pub riichi_sutehais: [Option<u8>; NP],
@@ -134,6 +139,7 @@ impl GameState3P {
             rule,
             last_error: None,
             is_after_kan: false,
+            validate_actions: false,
             known_hands: [true; NP],
             decision_points: Default::default(),
             riichi_sutehais: [None; NP],

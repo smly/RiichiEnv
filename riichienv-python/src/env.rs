@@ -80,13 +80,14 @@ pub struct RiichiEnv {
 #[pymethods]
 impl RiichiEnv {
     #[new]
-    #[pyo3(signature = (game_mode=None, skip_mjai_logging=false, seed=None, round_wind=None, rule=None))]
+    #[pyo3(signature = (game_mode=None, skip_mjai_logging=false, seed=None, round_wind=None, rule=None, validate_actions=false))]
     pub fn new(
         game_mode: Option<Bound<'_, PyAny>>,
         skip_mjai_logging: bool,
         seed: Option<u64>,
         round_wind: Option<u8>,
         rule: Option<GameRule>,
+        validate_actions: bool,
     ) -> PyResult<Self> {
         let gt = if let Some(val) = game_mode {
             if let Ok(s) = val.extract::<String>() {
@@ -106,7 +107,7 @@ impl RiichiEnv {
             0
         };
 
-        Ok(RiichiEnv {
+        let mut env = RiichiEnv {
             variant: GameStateVariant::new(
                 gt,
                 skip_mjai_logging,
@@ -114,7 +115,9 @@ impl RiichiEnv {
                 round_wind.unwrap_or(0),
                 rule.unwrap_or_default(),
             ),
-        })
+        };
+        with_variant_mut!(env, |s| s.validate_actions = validate_actions);
+        Ok(env)
     }
 
     // --- Backward-compatible state getter (4P only) ---
@@ -376,11 +379,19 @@ impl RiichiEnv {
         with_variant!(self, |s| s.is_done)
     }
 
-    /// Why the last `step` ended the round early, e.g. an illegal action.
+    /// Why the last `step` ended the round early, e.g. an illegal action, or, with
+    /// `validate_actions`, why the last event was not a legal action.
     /// `None` while the game is running normally.
     #[getter]
     pub fn get_last_error(&self) -> Option<String> {
         with_variant!(self, |s| s.last_error.clone())
+    }
+
+    /// Whether `apply_event` / `observe_event` check each action of a seat whose hand
+    /// is known against its legal actions (set when constructing the env).
+    #[getter]
+    pub fn get_validate_actions(&self) -> bool {
+        with_variant!(self, |s| s.validate_actions)
     }
     #[setter]
     pub fn set_is_done(&mut self, v: bool) {

@@ -1,10 +1,10 @@
 """Decision points for robbing a kan and for multiple ron, in both modes.
 
 Each position is an mjai script with every hand visible. Event mode feeds it through
-``apply_event`` and checks which seats are offered a win. Self-play mode replays the
-script up to the decision, then lets ``step()`` play the kan or discard and the wins,
-and checks the ``hora`` events it logs. The legality check itself (``last_error``) is
-covered by ``riichienv-core/tests/decision_points.rs``.
+``apply_event`` and checks which seats are offered a win, with and without
+``validate_actions``; with it on, every action must be legal (``last_error`` stays
+``None``). Self-play mode replays the script up to the decision, then lets ``step()``
+play the kan or discard and the wins, and checks the ``hora`` events it logs.
 """
 
 import json
@@ -112,10 +112,11 @@ CASES: dict[str, Case] = {
 }
 
 
-def _replay(events: list[Event]) -> RiichiEnv:
-    env = RiichiEnv(game_mode="4p-red-east", rule=GameRule.default_mjsoul())
-    for event in events:
+def _replay(events: list[Event], validate: bool = True) -> RiichiEnv:
+    env = RiichiEnv(game_mode="4p-red-east", rule=GameRule.default_mjsoul(), validate_actions=validate)
+    for i, event in enumerate(events):
         env.apply_event(event)
+        assert env.last_error is None, f"event {i} {json.dumps(event)}: {env.last_error}"
     return env
 
 
@@ -134,11 +135,12 @@ def _legal(env: RiichiEnv, seat: int, event: Event) -> Action:
     raise AssertionError(f"seat {seat} was not offered {json.dumps(event)}")
 
 
+@pytest.mark.parametrize("validate", [False, True])
 @pytest.mark.parametrize("case", CASES)
-def test_event_mode_offers_the_win_and_accepts_every_winner(case: str) -> None:
+def test_event_mode_offers_the_win_and_accepts_every_winner(case: str, validate: bool) -> None:
     script, decision, winners = CASES[case]
     actor: int = decision["actor"]
-    env = _replay([*script, decision])
+    env = _replay([*script, decision], validate)
     for seat in range(4):
         offered = {a.action_type for a in _offered(env, seat)}
         if seat in winners:
@@ -147,7 +149,18 @@ def test_event_mode_offers_the_win_and_accepts_every_winner(case: str) -> None:
             assert offered == set(), f"seat {seat} has nothing to decide"
     # The winners answer one after another; each later winner's decision point
     # survives the earlier `hora`.
-    _replay([*script, decision, *(_hora(w, actor) for w in winners), {"type": "end_kyoku"}])
+    _replay([*script, decision, *(_hora(w, actor) for w in winners), {"type": "end_kyoku"}], validate)
+
+
+def test_validate_actions_reports_an_illegal_action() -> None:
+    illegal = [*DOUBLE_RON, RON_DISCARD, _hora(3, 0)]  # seat 3 cannot win on 5p
+    env = _replay(illegal[:-1])
+    assert env.validate_actions
+    env.apply_event(illegal[-1])
+    assert env.last_error is not None and "seat 3" in env.last_error
+
+    env = _replay(illegal, validate=False)
+    assert not env.validate_actions
 
 
 @pytest.mark.parametrize("case", CASES)
@@ -184,9 +197,7 @@ def test_hidden_hands_get_no_decision_points() -> None:
 
 
 def test_start_game_id_may_be_an_integer() -> None:
-    env = RiichiEnv(game_mode="4p-red-east", rule=GameRule.default_mjsoul())
-    env.apply_event({"type": "start_game", "id": 2})
-    env.apply_event({"type": "start_game", "id": "2"})
+    _replay([{"type": "start_game", "id": 2}, {"type": "start_game", "id": "2"}])
 
 
 def test_win_actions_carry_their_target() -> None:

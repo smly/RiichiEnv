@@ -1,7 +1,8 @@
 //! Decision points for robbing a kan and for multiple ron, in both modes.
 //!
 //! Each position is an mjai script with every hand visible. Event mode applies the whole
-//! script and checks every action was legal (`last_error` stays `None`). Self-play mode
+//! script with `validate_actions` on and checks every action was legal (`last_error`
+//! stays `None`); the wins are offered with it off as well. Self-play mode
 //! applies the script up to the decision, then lets `step()` play the kan or discard and
 //! the wins, and checks the `hora` events it logs.
 
@@ -106,14 +107,20 @@ fn cases() -> Vec<(&'static str, Case)> {
     ]
 }
 
-fn replay(events: &[Value]) -> GameState {
+/// Apply `events` in event mode; with `validate`, each must be a legal action.
+fn apply(events: &[Value], validate: bool) -> GameState {
     let mut state = GameState::new(1, false, None, 0, GameRule::default_mjsoul());
+    state.validate_actions = validate;
     for (i, event) in events.iter().enumerate() {
         let parsed: MjaiEvent = serde_json::from_value(event.clone()).unwrap();
         state.apply_mjai_event(parsed);
         assert_eq!(state.last_error, None, "event {i}: {event}");
     }
     state
+}
+
+fn replay(events: &[Value]) -> GameState {
+    apply(events, true)
 }
 
 fn actor(event: &Value) -> u8 {
@@ -138,11 +145,14 @@ fn legal(state: &mut GameState, seat: u8, event: &Value) -> Action {
 
 #[test]
 fn event_mode_offers_the_win_and_accepts_every_winner() {
-    for (name, (script, decision, winners)) in cases() {
+    for ((name, (script, decision, winners)), validate) in cases()
+        .into_iter()
+        .flat_map(|case| [(case.clone(), false), (case, true)])
+    {
         let kan_player = actor(&decision);
         let mut events = script.clone();
         events.push(decision.clone());
-        let mut state = replay(&events);
+        let mut state = apply(&events, validate);
         for seat in 0..4u8 {
             let offered: Vec<ActionType> = state
                 .get_observation(seat)
@@ -162,7 +172,24 @@ fn event_mode_offers_the_win_and_accepts_every_winner() {
         // Each later winner's decision point survives the earlier `hora`.
         events.extend(winners.iter().map(|&w| hora(w, kan_player)));
         events.push(json!({"type": "end_kyoku"}));
-        replay(&events);
+        apply(&events, validate);
+    }
+}
+
+/// Seat 3 lets the dealer's 6p go when seat 1 pons it: furiten until its own next
+/// discard, whether or not actions are validated.
+#[test]
+fn passing_a_ron_is_furiten_until_the_next_discard() {
+    let (script, _, _) = chankan();
+    let pon = script.iter().position(|e| e["type"] == "pon").unwrap();
+    let discard = script
+        .iter()
+        .rposition(|e| e["type"] == "dahai" && actor(e) == 3);
+    for validate in [false, true] {
+        let state = apply(&script[..=pon], validate);
+        assert!(state.players[3].missed_agari_doujun, "validate={validate}");
+        let state = apply(&script[..=discard.unwrap()], validate);
+        assert!(!state.players[3].missed_agari_doujun, "validate={validate}");
     }
 }
 
@@ -226,6 +253,14 @@ fn an_action_outside_the_decision_point_sets_last_error() {
 }
 
 #[test]
+fn actions_are_not_checked_unless_validation_is_on() {
+    let (mut script, discard, _) = ron_on_5p(false);
+    script.push(discard);
+    script.push(hora(3, 0));
+    apply(&script, false);
+}
+
+#[test]
 fn start_game_id_may_be_an_integer_or_a_string() {
     for id in [json!(2), json!("2")] {
         let event: MjaiEvent =
@@ -259,6 +294,7 @@ fn hidden_kita_can_be_ronned() {
         hora(1, 0),
     ];
     let mut state = GameState3P::new(4, false, None, 0, GameRule::default_mjsoul());
+    state.validate_actions = true;
     for (i, event) in events.iter().enumerate() {
         let parsed: MjaiEvent = serde_json::from_value(event.clone()).unwrap();
         state.apply_mjai_event(parsed);

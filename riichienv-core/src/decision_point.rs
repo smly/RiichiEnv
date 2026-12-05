@@ -5,9 +5,10 @@
 //! the round ends; `dora`, `reach_accepted` and another seat's `hora` (a multiple ron)
 //! leave it open, while any other event that moves the game on closes it as a pass.
 //!
-//! For each seat whose hand is known, an event that seat chose must be one of the legal
-//! actions of its open decision point. Seats whose hands are hidden (`?` tiles) are not
-//! offered anything and their actions are taken as given.
+//! With `validate_actions` on, an event chosen by a seat whose hand is known must be one
+//! of the legal actions of its open decision point. Seats whose hands are hidden (`?`
+//! tiles) are not offered anything and their actions are taken as given. With it off,
+//! only the offers to claim or rob a tile are tracked, so that passing a ron is furiten.
 
 use crate::action::{Action, ActionType};
 use crate::parser::{mjai_to_tid, tid_to_mjai};

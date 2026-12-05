@@ -11,8 +11,9 @@ fn parse_mjai_tile(s: &str) -> u8 {
 }
 
 pub trait GameStateEventHandler {
-    /// Apply an mjai event, checking the action against the chooser's decision point
-    /// (`last_error` holds the verdict) and updating the open decision points.
+    /// Apply an mjai event and update the open decision points. With
+    /// `validate_actions`, the action is checked against the chooser's decision point
+    /// and `last_error` holds the verdict.
     fn apply_mjai_event(&mut self, event: MjaiEvent);
     /// Update the game state for an mjai event, without any check.
     fn update_from_mjai_event(&mut self, event: MjaiEvent);
@@ -21,7 +22,11 @@ pub trait GameStateEventHandler {
 
 impl GameStateEventHandler for GameState {
     fn apply_mjai_event(&mut self, event: MjaiEvent) {
-        let verdict = decision_point::check(&event, &self.known_hands, &self.decision_points);
+        let verdict = if self.validate_actions {
+            decision_point::check(&event, &self.known_hands, &self.decision_points)
+        } else {
+            Ok(())
+        };
         let chooser = decision_point::chooser(&event);
         let effect = decision_point::effect(&event);
         if effect == Effect::Refresh {
@@ -873,14 +878,15 @@ impl GameState {
     }
 
     /// Open a decision point for every seat with a known hand that the rules now ask
-    /// to act: the seat to move, or the seats that may claim or rob a tile.
+    /// to act: the seat to move (only with `validate_actions`), or the seats that may
+    /// claim or rob a tile.
     fn refresh_decision_points(&mut self) {
         for seat in 0..self.players.len() {
             let pid = seat as u8;
             let deciding = !self.is_done
                 && self.known_hands[seat]
                 && match self.phase {
-                    Phase::WaitAct => self.current_player == pid,
+                    Phase::WaitAct => self.validate_actions && self.current_player == pid,
                     Phase::WaitResponse => self.active_players.contains(&pid),
                 };
             self.decision_points[seat] = if deciding {
