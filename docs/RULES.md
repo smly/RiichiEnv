@@ -77,7 +77,7 @@ The dealer's 14 starting tiles have no real winning tile, but some yakuman depen
 
 ## Kan Dora Reveal Timing
 
-The timing of kan dora revelation is fixed and defines an invariant event order in the mjai event stream. The behavior differs between closed kan (ankan) and open kan (daiminkan/kakan):
+The usual MJAI event order depends on the type of kan.
 
 **Ankan (closed kan):**
 
@@ -90,6 +90,12 @@ The kan dora indicator is revealed immediately after the ankan declaration, befo
 Event order: `daiminkan`/`kakan` → `tsumo` → `dora` → `dahai`
 
 The rinshan draw occurs first, then the kan dora indicator is revealed before the next discard. This means the new kan dora does **not** apply to a rinshan tsumo win from an open kan.
+
+If an open kan is followed by a kakan or kita before the next discard, the Tenhou preset keeps the previous indicator hidden during the ron decision. If everyone passes, the indicator becomes visible before the next replacement draw. The Mahjong Soul preset reveals it at the declaration.
+
+In Tenhou sanma, a kita after four kans by multiple players can end the hand. If the fourth indicator is already visible when kita is declared, an unclaimed kita triggers a four-kan abortive draw. If the indicator is still pending, it is revealed and the player takes a replacement draw.
+
+The Mahjong Soul preset proceeds to the replacement draw after an unclaimed kita in both cases.
 
 ## Platform-Specific Rule Presets
 
@@ -105,5 +111,8 @@ Differences in standard ranked match rules across major platforms.
 | `.yakuman_pao_is_liability_only` | `False` | `True` |
 | `.sanchaho_is_draw` | `True` | `False` |
 | `.heavenly_hand_picks_best_win_tile` | `False` | `True` |
+| `.chankan_precedes_pending_kan_dora` | `True` | `False` |
+| `.kita_ron_precedes_pending_kan_dora` | `True` | `False` |
+| `.kita_after_fourth_kan_aborts` | `True` | `False` |
 
 The same presets apply to both 4-player and 3-player (sanma) games. The number of players is determined automatically from the game mode or replay data.

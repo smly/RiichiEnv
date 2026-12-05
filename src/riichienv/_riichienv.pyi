@@ -17,6 +17,9 @@ class GameRule:
     kuikae_forbidden: bool
     dealer_first_discard_is_tedashi: bool
     heavenly_hand_picks_best_win_tile: bool
+    chankan_precedes_pending_kan_dora: bool
+    kita_ron_precedes_pending_kan_dora: bool
+    kita_after_fourth_kan_aborts: bool
     def __init__(
         self,
         allows_ron_on_ankan_for_kokushi_musou: bool = False,
@@ -29,6 +32,9 @@ class GameRule:
         kuikae_forbidden: bool = True,
         dealer_first_discard_is_tedashi: bool = False,
         heavenly_hand_picks_best_win_tile: bool = False,
+        chankan_precedes_pending_kan_dora: bool = False,
+        kita_ron_precedes_pending_kan_dora: bool = False,
+        kita_after_fourth_kan_aborts: bool = False,
     ) -> None: ...
     @staticmethod
     def default_tenhou() -> GameRule: ...

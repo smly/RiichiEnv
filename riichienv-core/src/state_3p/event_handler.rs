@@ -71,6 +71,7 @@ impl GameState3PEventHandler for GameState3P {
                 self.last_discard = None;
                 self.current_claims.clear();
                 self.pending_kan = None;
+                self.abort_on_unclaimed_kita = false;
                 self.is_rinshan_flag = false;
                 self.is_first_turn = true;
                 self.riichi_pending_acceptance = None;

@@ -96,15 +96,21 @@ impl Action {
     }
 }
 
-/// A replacement draw confirms all passes. An unfinished log leaves the response unknown.
+/// A replacement draw or abortive draw confirms all passes. An unfinished log leaves the response unknown.
 #[cfg(feature = "python")]
-fn kan_response(following: &[Action], declarer: usize) -> Option<&[HuleData]> {
+fn kan_response(
+    following: &[Action],
+    declarer: usize,
+    kita_can_abort: bool,
+) -> Option<&[HuleData]> {
     match following
         .iter()
         .find(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)))?
     {
         Action::Hule { hules } => Some(hules),
         Action::DealTile { seat, .. } if *seat == declarer => Some(&[]),
+        // Tenhou sanma can end with kita directly followed by four-kan abort.
+        Action::NoTile | Action::LiuJu { .. } if kita_can_abort => Some(&[]),
         _ => None,
     }
 }
@@ -327,7 +333,8 @@ impl KyokuStepIterator {
         next_idx: usize,
         keep_winner_obs: bool,
     ) {
-        let Some(winners) = kan_response(&self.actions[next_idx..], declarer as usize) else {
+        let Some(winners) = kan_response(&self.actions[next_idx..], declarer as usize, false)
+        else {
             return;
         };
 
@@ -372,9 +379,7 @@ impl KyokuStepIterator {
         }
     }
 
-    /// Apply the dora reveals that directly follow a kakan or kita in the
-    /// log. Live play reveals kan doras pending from earlier kans before the
-    /// response window opens, so they must be visible to the responders.
+    /// Apply consecutive explicit dora reveals at the current log position.
     fn _apply_following_doras(&mut self) {
         while let Some(action @ Action::Dora { .. }) = self.actions.get(self.idx) {
             self.state.apply_log_action(action);
@@ -683,7 +688,7 @@ impl KyokuStepIterator {
                     // Collect pass observations for players who could have
                     // ronned this kan (chankan / kokushi on ankan) but didn't.
                     // Live play opens the window before an ankan is applied,
-                    // but after a kakan (and its pending doras) is applied.
+                    // but after a kakan is applied.
                     let is_ankan = atype == crate::action::ActionType::Ankan;
                     if is_ankan && let Some(ron_tile) = env_action.tile {
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
@@ -695,7 +700,9 @@ impl KyokuStepIterator {
                     slf.idx += 1;
 
                     if !is_ankan && let Some(ron_tile) = env_action.tile {
-                        slf._apply_following_doras();
+                        if !slf.state.rule.chankan_precedes_pending_kan_dora {
+                            slf._apply_following_doras();
+                        }
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, false);
                         let next_idx = slf.idx;
                         slf._collect_kan_pass_observations(
@@ -886,22 +893,28 @@ impl KyokuStepIterator3P {
     /// a win causes. `next_idx` is the first log action after the declaration.
     ///
     /// Live play opens the window before an ankan is applied, so only for
-    /// ankan the winner's observation is also saved here (`keep_winner_obs`).
+    /// ankan the winner's observation is also saved here.
     fn _collect_kan_pass_observations(
         &mut self,
         declarer: u8,
         tile: u8,
         ronners: &[u8],
         next_idx: usize,
-        keep_winner_obs: bool,
+        declaration: ActionType,
     ) {
-        let Some(winners) = kan_response(&self.actions[next_idx..], declarer as usize) else {
+        let kita_can_abort = declaration == ActionType::Kita
+            && self
+                .state
+                .kita_can_abort(self.state.wall.dora_indicators.len() == 5);
+        let Some(winners) =
+            kan_response(&self.actions[next_idx..], declarer as usize, kita_can_abort)
+        else {
             return;
         };
 
         for &i in ronners {
             let is_winner = winners.iter().any(|h| h.seat == i as usize);
-            if is_winner && !keep_winner_obs {
+            if is_winner && declaration != ActionType::Ankan {
                 continue;
             }
 
@@ -940,9 +953,7 @@ impl KyokuStepIterator3P {
         }
     }
 
-    /// Apply the dora reveals that directly follow a kakan or kita in the
-    /// log. Live play reveals kan doras pending from earlier kans before the
-    /// response window opens, so they must be visible to the responders.
+    /// Apply consecutive explicit dora reveals at the current log position.
     fn _apply_following_doras(&mut self) {
         while let Some(action @ Action::Dora { .. }) = self.actions.get(self.idx) {
             self.state.apply_log_action(action);
@@ -1119,11 +1130,17 @@ impl KyokuStepIterator3P {
                     // Collect pass observations for players who could have
                     // ronned this kita but didn't.
                     if let Some((_, kita_tile)) = slf.state.last_discard {
-                        slf._apply_following_doras();
+                        if !slf.state.rule.kita_ron_precedes_pending_kan_dora {
+                            slf._apply_following_doras();
+                        }
                         let (ronners, shape_only) = slf.state._kita_ron_candidates(pid, kita_tile);
                         let next_idx = slf.idx;
                         slf._collect_kan_pass_observations(
-                            pid, kita_tile, &ronners, next_idx, false,
+                            pid,
+                            kita_tile,
+                            &ronners,
+                            next_idx,
+                            ActionType::Kita,
                         );
                         // A completed shape without a yaku still causes
                         // temporary furiten, as in live play.
@@ -1312,23 +1329,27 @@ impl KyokuStepIterator3P {
                     // Collect pass observations for players who could have
                     // ronned this kan (chankan / kokushi on ankan) but didn't.
                     // Live play opens the window before an ankan is applied,
-                    // but after a kakan (and its pending doras) is applied.
+                    // but after a kakan is applied.
                     let is_ankan = atype == crate::action::ActionType::Ankan;
                     if is_ankan && let Some(ron_tile) = env_action.tile {
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
                         let next_idx = slf.idx + 1;
-                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx, true);
+                        slf._collect_kan_pass_observations(
+                            pid, ron_tile, &ronners, next_idx, atype,
+                        );
                     }
 
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
 
                     if !is_ankan && let Some(ron_tile) = env_action.tile {
-                        slf._apply_following_doras();
+                        if !slf.state.rule.chankan_precedes_pending_kan_dora {
+                            slf._apply_following_doras();
+                        }
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, false);
                         let next_idx = slf.idx;
                         slf._collect_kan_pass_observations(
-                            pid, ron_tile, &ronners, next_idx, false,
+                            pid, ron_tile, &ronners, next_idx, atype,
                         );
                     }
 
@@ -2131,7 +2152,7 @@ impl WinResultContextIterator {
     }
 
     fn declaration_was_robbed(&self, declarer: usize) -> bool {
-        kan_response(&self.kyoku.actions[self.action_index..], declarer)
+        kan_response(&self.kyoku.actions[self.action_index..], declarer, false)
             .is_some_and(|winners| winners.iter().any(|h| h.seat != declarer))
     }
 
@@ -2285,6 +2306,9 @@ impl WinResultContextIterator {
                             continue;
                         }
                         self.robbed_declaration = Some(ActionType::Kakan);
+                        if self.kyoku.rule.chankan_precedes_pending_kan_dora {
+                            continue;
+                        }
                     } else {
                         self.ippatsu.fill(false);
                         self.is_first_turn.fill(false);

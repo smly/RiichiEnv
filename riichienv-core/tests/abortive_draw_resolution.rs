@@ -771,3 +771,85 @@ fn three_player_three_winds_and_three_riichi_continue() {
     assert!(s.players.iter().all(|p| p.riichi_declared));
     assert!(!events(&s.mjai_log).iter().any(|e| e["type"] == "ryukyoku"));
 }
+
+fn kita_after_four_kans(
+    rule: GameRule,
+    pending_indicator: bool,
+) -> riichienv_core::state_3p::GameState3P {
+    use riichienv_core::state_3p::GameState3P;
+    let mut s = GameState3P::new(3, false, Some(42), 0, rule);
+    s.players[0].melds = vec![kan(9), kan(10)];
+    s.players[1].melds = vec![kan(11), kan(12)];
+    s.players[0].hand = vec![0, 32, 60, 113, 116, 124, 128, 123];
+    s.players[1].hand = vec![1, 33, 61, 114, 117, 125, 129];
+    // P2 waits on North with honitsu and chun.
+    s.players[2].hand = riichienv_core::parser::parse_hand_internal("111234567s4777z")
+        .unwrap()
+        .0;
+    s.drawn_tile = Some(123);
+    s.wall.tiles[0] = 109; // replacement draw if kita survives
+    s.wall.rinshan_draw_count = 4;
+    s.wall.dora_indicators = vec![52, 56, 64, 68];
+    if pending_indicator {
+        s.players[0].melds[1] = Meld::new(MeldType::Kakan, vec![40, 41, 42, 43], true, 1, Some(40));
+        s.wall.pending_kan_dora_count = 1;
+    } else {
+        s.wall.dora_indicators.push(112);
+    }
+    s.is_first_turn = false;
+    s.mjai_log.clear();
+    s
+}
+
+#[test]
+fn unclaimed_kita_aborts_before_replacement_only_after_fourth_indicator() {
+    let tenhou = GameRule::default_tenhou();
+    let early_reveal = GameRule {
+        kita_ron_precedes_pending_kan_dora: false,
+        ..tenhou
+    };
+    // The last case checks the indicator state at declaration even when a
+    // custom rule reveals it before the opponents decide.
+    for (rule, pending, offer_ron) in [
+        (tenhou, false, false),
+        (tenhou, false, true),
+        (tenhou, true, true),
+        (GameRule::default_mjsoul(), false, true),
+        (early_reveal, true, true),
+    ] {
+        let mut s = kita_after_four_kans(rule, pending);
+        s.players[2].missed_agari_doujun = !offer_ron;
+        s.step(&HashMap::from([(
+            0,
+            Action::new(ActionType::Kita, Some(123), vec![], Some(0)),
+        )]));
+        if offer_ron {
+            assert_eq!(s.active_players, vec![2]);
+            assert_eq!(
+                s.wall.dora_indicators.len(),
+                if pending && rule.kita_ron_precedes_pending_kan_dora {
+                    4
+                } else {
+                    5
+                }
+            );
+            s.step(&HashMap::from([(
+                2,
+                Action::new(ActionType::Pass, None, vec![], Some(2)),
+            )]));
+        }
+        assert!(s.last_error.is_none());
+        let ev = events(&s.mjai_log);
+        assert_eq!(ev[0]["type"], "kita");
+        if rule.kita_after_fourth_kan_aborts && !pending {
+            assert_eq!(ev[1]["reason"], "suukansansen");
+            assert_eq!(ev[1]["deltas"], serde_json::json!([0, 0, 0]));
+            assert_eq!(s.wall.rinshan_draw_count, 4);
+        } else {
+            assert_eq!(ev.last().unwrap()["type"], "tsumo");
+            assert_eq!(s.drawn_tile, Some(109));
+            assert_eq!(s.wall.dora_indicators.len(), 5);
+            assert_eq!(s.wall.pending_kan_dora_count, 0);
+        }
+    }
+}

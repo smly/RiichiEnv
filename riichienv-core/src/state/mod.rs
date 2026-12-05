@@ -508,10 +508,8 @@ impl GameState {
                             self._push_mjai_event(Value::Object(ev));
                         }
 
-                        // Reveal any pending kan doras from previous kans
-                        while self.wall.pending_kan_dora_count > 0 {
-                            self.wall.pending_kan_dora_count -= 1;
-                            self._reveal_kan_dora();
+                        if !self.rule.chankan_precedes_pending_kan_dora {
+                            self.reveal_pending_kan_doras();
                         }
 
                         // Kakan Logic
@@ -1252,10 +1250,7 @@ impl GameState {
         }
 
         // Reveal pending kan doras before dahai event
-        while self.wall.pending_kan_dora_count > 0 {
-            self.wall.pending_kan_dora_count -= 1;
-            self._reveal_kan_dora();
-        }
+        self.reveal_pending_kan_doras();
 
         if !self.skip_mjai_logging {
             let mut ev = serde_json::Map::new();
@@ -1433,10 +1428,7 @@ impl GameState {
             }
 
             // Reveal any pending doras from previous kans
-            while self.wall.pending_kan_dora_count > 0 {
-                self.wall.pending_kan_dora_count -= 1;
-                self._reveal_kan_dora();
-            }
+            self.reveal_pending_kan_doras();
 
             // Ankan: always reveal dora immediately (before rinshan tsumo)
             // Daiminkan/Kakan: defer dora reveal until discard (dora event before dahai)
@@ -1969,6 +1961,13 @@ impl GameState {
         }
 
         None
+    }
+
+    fn reveal_pending_kan_doras(&mut self) {
+        while self.wall.pending_kan_dora_count > 0 {
+            self.wall.pending_kan_dora_count -= 1;
+            self._reveal_kan_dora();
+        }
     }
 
     pub fn _reveal_kan_dora(&mut self) {

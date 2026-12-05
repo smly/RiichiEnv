@@ -43,6 +43,8 @@ pub struct GameState3P {
     pub last_discard: Option<(u8, u8)>,
     pub current_claims: HashMap<u8, Vec<Action>>,
     pub pending_kan: Option<(u8, Action)>,
+    // Captured before kita can reveal a pending indicator. A ron still takes priority.
+    abort_on_unclaimed_kita: bool,
 
     pub oya: u8,
     pub honba: u8,
@@ -107,6 +109,7 @@ impl GameState3P {
             last_discard: None,
             current_claims: HashMap::new(),
             pending_kan: None,
+            abort_on_unclaimed_kita: false,
             oya: 0,
             honba: 0,
             kyoku_idx: 0,
@@ -497,10 +500,8 @@ impl GameState3P {
                             self._push_mjai_event(Value::Object(ev));
                         }
 
-                        // Reveal any pending kan doras from previous kans
-                        while self.wall.pending_kan_dora_count > 0 {
-                            self.wall.pending_kan_dora_count -= 1;
-                            self._reveal_kan_dora();
+                        if !self.rule.chankan_precedes_pending_kan_dora {
+                            self.reveal_pending_kan_doras();
                         }
 
                         let tile = act.tile.or(act.consume_tiles.first().copied()).unwrap_or(0);
@@ -1136,11 +1137,7 @@ impl GameState3P {
 
                 if let Some((pk_pid, pk_act)) = self.pending_kan.take() {
                     if pk_act.action_type == ActionType::Kita {
-                        // All players passed on kita ron — break ippatsu now
-                        for p in &mut self.players {
-                            p.ippatsu_cycle = false;
-                        }
-                        self.resolve_kita_rinshan(pk_pid);
+                        self.finish_unclaimed_kita(pk_pid);
                     } else {
                         // A pending ankan was logged when it was declared.
                         let log_declaration = pk_act.action_type != ActionType::Ankan;
@@ -1215,10 +1212,7 @@ impl GameState3P {
         }
 
         // Reveal pending kan doras before dahai event
-        while self.wall.pending_kan_dora_count > 0 {
-            self.wall.pending_kan_dora_count -= 1;
-            self._reveal_kan_dora();
-        }
+        self.reveal_pending_kan_doras();
 
         if !self.skip_mjai_logging {
             let mut ev = serde_json::Map::new();
@@ -1394,10 +1388,7 @@ impl GameState3P {
             }
 
             // Reveal any pending doras from previous kans
-            while self.wall.pending_kan_dora_count > 0 {
-                self.wall.pending_kan_dora_count -= 1;
-                self._reveal_kan_dora();
-            }
+            self.reveal_pending_kan_doras();
 
             // Ankan: always reveal dora immediately (before rinshan tsumo)
             // Daiminkan/Kakan: defer dora reveal until discard (dora event before dahai)
@@ -1606,6 +1597,7 @@ impl GameState3P {
         self.is_done = false;
         self.current_claims = HashMap::new();
         self.pending_kan = None;
+        self.abort_on_unclaimed_kita = false;
         self.is_rinshan_flag = false;
         self.wall.rinshan_draw_count = 0;
         self.wall.pending_kan_dora_count = 0;
@@ -1894,6 +1886,13 @@ impl GameState3P {
         // With only 3 players this rule does not apply (MjSoul 3P confirmed).
 
         None
+    }
+
+    fn reveal_pending_kan_doras(&mut self) {
+        while self.wall.pending_kan_dora_count > 0 {
+            self.wall.pending_kan_dora_count -= 1;
+            self._reveal_kan_dora();
+        }
     }
 
     pub fn _reveal_kan_dora(&mut self) {

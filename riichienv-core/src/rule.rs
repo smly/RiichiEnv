@@ -29,6 +29,18 @@ pub struct GameRule {
     /// counts as Suuankou Tanki.
     #[serde(default)]
     pub heavenly_hand_picks_best_win_tile: bool,
+
+    /// Reveal a prior open kan's indicator after a following kakan survives chankan.
+    #[serde(default)]
+    pub chankan_precedes_pending_kan_dora: bool,
+
+    /// Reveal a prior open kan's indicator after a kita survives ron (sanma).
+    #[serde(default)]
+    pub kita_ron_precedes_pending_kan_dora: bool,
+
+    /// An unclaimed kita aborts after four kans by multiple players if the fourth indicator was already visible.
+    #[serde(default)]
+    pub kita_after_fourth_kan_aborts: bool,
 }
 
 impl Default for GameRule {
@@ -52,6 +64,9 @@ impl GameRule {
             kuikae_forbidden: true,
             dealer_first_discard_is_tedashi: false,
             heavenly_hand_picks_best_win_tile: false,
+            chankan_precedes_pending_kan_dora: true,
+            kita_ron_precedes_pending_kan_dora: true,
+            kita_after_fourth_kan_aborts: true,
         }
     }
 
@@ -69,6 +84,9 @@ impl GameRule {
             kuikae_forbidden: true,
             dealer_first_discard_is_tedashi: true,
             heavenly_hand_picks_best_win_tile: true,
+            chankan_precedes_pending_kan_dora: false,
+            kita_ron_precedes_pending_kan_dora: false,
+            kita_after_fourth_kan_aborts: false,
         }
     }
 }
@@ -77,7 +95,7 @@ impl GameRule {
 #[pymethods]
 impl GameRule {
     #[new]
-    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false, heavenly_hand_picks_best_win_tile=false))]
+    #[pyo3(signature = (allows_ron_on_ankan_for_kokushi_musou=false, is_kokushi_musou_13machi_double=false, is_suuankou_tanki_double=false, is_junsei_chuurenpoutou_double=false, is_daisuushii_double=false, yakuman_pao_is_liability_only=false, sanchaho_is_draw=false, kuikae_forbidden=true, dealer_first_discard_is_tedashi=false, heavenly_hand_picks_best_win_tile=false, chankan_precedes_pending_kan_dora=false, kita_ron_precedes_pending_kan_dora=false, kita_after_fourth_kan_aborts=false))]
     #[allow(clippy::too_many_arguments)]
     pub fn py_new(
         allows_ron_on_ankan_for_kokushi_musou: bool,
@@ -90,6 +108,9 @@ impl GameRule {
         kuikae_forbidden: bool,
         dealer_first_discard_is_tedashi: bool,
         heavenly_hand_picks_best_win_tile: bool,
+        chankan_precedes_pending_kan_dora: bool,
+        kita_ron_precedes_pending_kan_dora: bool,
+        kita_after_fourth_kan_aborts: bool,
     ) -> Self {
         Self {
             allows_ron_on_ankan_for_kokushi_musou,
@@ -102,6 +123,9 @@ impl GameRule {
             kuikae_forbidden,
             dealer_first_discard_is_tedashi,
             heavenly_hand_picks_best_win_tile,
+            chankan_precedes_pending_kan_dora,
+            kita_ron_precedes_pending_kan_dora,
+            kita_after_fourth_kan_aborts,
         }
     }
 
@@ -119,7 +143,7 @@ impl GameRule {
 
     fn __repr__(&self) -> String {
         format!(
-            "GameRule(allows_ron_on_ankan_for_kokushi_musou={}, is_kokushi_musou_13machi_double={}, is_suuankou_tanki_double={}, is_junsei_chuurenpoutou_double={}, is_daisuushii_double={}, yakuman_pao_is_liability_only={}, sanchaho_is_draw={}, kuikae_forbidden={}, dealer_first_discard_is_tedashi={}, heavenly_hand_picks_best_win_tile={})",
+            "GameRule(allows_ron_on_ankan_for_kokushi_musou={}, is_kokushi_musou_13machi_double={}, is_suuankou_tanki_double={}, is_junsei_chuurenpoutou_double={}, is_daisuushii_double={}, yakuman_pao_is_liability_only={}, sanchaho_is_draw={}, kuikae_forbidden={}, dealer_first_discard_is_tedashi={}, heavenly_hand_picks_best_win_tile={}, chankan_precedes_pending_kan_dora={}, kita_ron_precedes_pending_kan_dora={}, kita_after_fourth_kan_aborts={})",
             self.allows_ron_on_ankan_for_kokushi_musou,
             self.is_kokushi_musou_13machi_double,
             self.is_suuankou_tanki_double,
@@ -129,7 +153,10 @@ impl GameRule {
             self.sanchaho_is_draw,
             self.kuikae_forbidden,
             self.dealer_first_discard_is_tedashi,
-            self.heavenly_hand_picks_best_win_tile
+            self.heavenly_hand_picks_best_win_tile,
+            self.chankan_precedes_pending_kan_dora,
+            self.kita_ron_precedes_pending_kan_dora,
+            self.kita_after_fourth_kan_aborts,
         )
     }
 }

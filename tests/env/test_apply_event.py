@@ -1143,7 +1143,57 @@ class TestReplayMatchesLivePlay:
         assert [a for a, *_ in live[1]].count(ActionType.KITA) == 2
         assert _replay_decisions(log, "mjsoul") == live
 
-    def test_kita_ron_after_pending_kan_dora_matches_live_play_3p(self):
+    @pytest.mark.parametrize("players", [3, 4])
+    @pytest.mark.parametrize(("preset", "visible"), [("tenhou", 1), ("mjsoul", 2)])
+    @pytest.mark.parametrize("response", [ActionType.RON, ActionType.PASS])
+    def test_chankan_after_daiminkan(self, players, preset, visible, response):
+        hands = [
+            ["1p", "1p", "2z", "2z", "3z", "3z", "4z", "4z", "7z", "7z", "1s", "1s", "9s"],
+            ["9p", "9p", "5z", "5z", "5z", "2s", "3s", "4s", "6p", "7p", "8p", "2p", "7z"],
+            # P2 waits on 6p/9p. The round wind pair prevents pinfu.
+            ["1p", "2p", "3p", "4s", "5s", "6s", "7s", "8s", "9s", "7p", "8p", "1z", "1z"],
+        ]
+        if players == 4:
+            hands.append(["1m", "2m", "3m", "4m", "5m", "6m", "7m", "8m", "9m", "1z", "2z", "3z", "4z"])
+        # P1 pons the dealer's 9p, calls daiminkan on P2's white, then
+        # adds the replacement 9p to the pon. P2 can rob only the kakan.
+        dead = ["9m"] * 3 + ["9p"] if players == 4 else ["1m"] * 4 + ["9m"] * 3 + ["9p"]
+        wall = _build_wall(hands, ["9p", "5z"], dead_wall=dead, indicator="6z")
+        # The pending 8p indicator makes the robbed 9p worth one extra han.
+        indicator = -len(dead) - 3
+        spare = next(i for i in range(13 * players + 2, len(wall) + indicator) if tid_to_mpsz(wall[i]) == "8p")
+        wall[indicator], wall[spare] = wall[spare], wall[indicator]
+        env = RiichiEnv(f"{players}p-red-single", rule=getattr(GameRule, f"default_{preset}")())
+        obs = env.reset(wall=wall, oya=0)
+        policy = _scripted_policy(1, {ActionType.PON, ActionType.KAKAN}, ronner=-1, ron_on_offer=0)
+        while not any(e["type"] == "kakan" for e in env.mjai_log):
+            assert not env.done()
+            actions = {}
+            for pid, o in obs.items():
+                legal = o.legal_actions()
+                daiminkan = next((a for a in legal if a.action_type == ActionType.DAIMINKAN), None)
+                actions[pid] = daiminkan or policy(env, pid, legal)
+            obs = env.step(actions)
+
+        (claim,) = [a for a in obs[2].legal_actions() if a.action_type == response]
+        assert len(obs[2].dora_indicators) == visible
+        env.step({2: claim})
+        log = env.mjai_log
+        types = [e["type"] for e in log]
+        tail = types[types.index("kakan") + 1 :]
+        if response == ActionType.RON:
+            expected = ["hora"] if preset == "tenhou" else ["dora", "hora"]
+            assert tail[: len(expected)] == expected
+            assert env.win_results[2].han == (1 if preset == "tenhou" else 2)
+        else:
+            assert tail == ["dora", "tsumo"]
+            assert env.pending_kan_dora_count == 1  # the kakan's own indicator
+        replay = _replay_decisions(log, preset)[2]
+        assert (response, visible) in [(a, n) for a, legal, _, n in replay if ActionType.RON in legal]
+
+    @pytest.mark.parametrize("preset", ["tenhou", "mjsoul"])
+    @pytest.mark.parametrize("take_ron", [True, False])
+    def test_kita_after_pending_kan_dora_matches_live_play_3p(self, preset, take_ron):
         hands = [
             ["1s", "2s", "3s", "4s", "5s", "6s", "7s", "8s", "9s", "1z", "1z", "2z", "2z"],
             ["6z", "6z", "4z", "7z", "1s", "2s", "3s", "4s", "5s", "6s", "7s", "8s", "9s"],
@@ -1151,25 +1201,66 @@ class TestReplayMatchesLivePlay:
             ["5z", "5z", "5z", "1p", "2p", "3p", "4p", "5p", "6p", "7p", "8p", "9p", "4z"],
         ]
         # P1 pons P0's 6z, later upgrades it to a kakan and then declares
-        # kita. The kan dora is revealed between the kita and P2's ron:
-        # kita -> dora -> hora.
+        # kita. P2 can either take the north or pass on it.
         draws = ["6z", "3z", "3z", "6z"]
         dead_wall = ["1m", "1m", "1m", "1m", "9m", "9m", "9m", "9m"]
         wall = _build_wall(hands, draws, dead_wall=dead_wall, indicator="1p")
-        env = RiichiEnv("3p-red-single", rule=GameRule.default_mjsoul(), seed=42)
+        env = RiichiEnv("3p-red-single", rule=getattr(GameRule, f"default_{preset}")(), seed=42)
         policy = _scripted_policy(
             caller=1,
             call_types={ActionType.PON, ActionType.KAKAN, ActionType.KITA},
             ronner=2,
-            ron_on_offer=1,
+            ron_on_offer=1 if take_ron else 2,
         )
         live, log = _play_live(env, wall, policy)
 
         types = [e["type"] for e in log]
-        assert types[types.index("kita") :][:3] == ["kita", "dora", "hora"]
-        # The winner sees both doras and gets no synthetic pass.
-        assert [(a, n) for a, _, _, n in live[2] if a != ActionType.DISCARD] == [(ActionType.RON, 2)]
-        assert _replay_decisions(log, "mjsoul") == live
+        after_kita = types[types.index("kita") + 1 :]
+        if take_ron:
+            expected = ["hora"] if preset == "tenhou" else ["dora", "hora"]
+            assert after_kita[: len(expected)] == expected
+        else:
+            assert after_kita[:2] == ["dora", "tsumo"]
+        response = ActionType.RON if take_ron else ActionType.PASS
+        decisions = [(a, n) for a, legal, _, n in live[2] if ActionType.RON in legal]
+        assert decisions[0] == (response, 1 if preset == "tenhou" else 2)
+        assert _replay_decisions(log, preset) == live
+
+    @pytest.mark.parametrize("response", [ActionType.RON, ActionType.PASS])
+    @pytest.mark.parametrize("preset", ["tenhou", "mjsoul"])
+    def test_kita_after_four_kans_matches_live_play(self, preset, response):
+        hands = [
+            ["1p"] * 4 + ["2p"] * 4 + ["3s", "4s", "5s", "6s", "7s"],
+            ["3p"] * 4 + ["4p"] * 4 + ["1s", "2s", "3s", "4s", "7z"],
+            ["7p", "8p", "9p", "7s", "8s", "9s", "5z", "5z", "5z", "6z", "6z", "6z", "4z"],
+        ]
+        # The first two seats each declare two closed kans. The fourth
+        # replacement is North, and P2 can ron it for white and green.
+        wall = _build_wall(hands, ["9m", "1m"], ["9m", "9m", "9m", "1m", "4z", "7p", "6p", "5p"], "2z")
+        env = RiichiEnv("3p-red-single", rule=getattr(GameRule, f"default_{preset}")())
+        fallback = _scripted_policy(caller=-1, call_types=set(), ronner=-1, ron_on_offer=0)
+
+        def policy(env, pid, legal):
+            for action in legal:
+                if action.action_type in (ActionType.ANKAN, ActionType.KITA):
+                    return action
+            if pid == 2 and any(a.action_type == ActionType.RON for a in legal):
+                return next(a for a in legal if a.action_type == response)
+            return fallback(env, pid, legal)
+
+        live, log = _play_live(env, wall, policy)
+        types = [e["type"] for e in log]
+        assert types.count("ankan") == 4
+        i = types.index("kita") + 1
+        if response == ActionType.RON:
+            assert types[i] == "hora"
+        elif preset == "tenhou":
+            assert log[i]["reason"] == "suukansansen"
+        else:
+            assert types[i : i + 3] == ["tsumo", "dahai", "ryukyoku"]
+            assert log[i + 2]["reason"] == "suukansansen"
+        assert live[2][-1][0] == response
+        assert _replay_decisions(log, preset) == live
 
     def test_yakuless_shape_furiten_blocks_chankan_matches_live_play(self):
         hands = [
