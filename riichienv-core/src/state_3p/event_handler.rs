@@ -23,13 +23,19 @@ pub trait GameState3PEventHandler {
 
 impl GameState3PEventHandler for GameState3P {
     fn apply_mjai_event(&mut self, event: MjaiEvent) {
+        let chooser = decision_point::chooser(&event, self.current_player);
         let verdict = if self.validate_actions {
             let discarder = self.last_discard.map(|(seat, _)| seat as usize);
-            decision_point::check(&event, &self.known_hands, &self.decision_points, discarder)
+            decision_point::check(
+                &event,
+                &self.known_hands,
+                &self.decision_points,
+                discarder,
+                chooser,
+            )
         } else {
             Ok(())
         };
-        let chooser = decision_point::chooser(&event);
         let effect = decision_point::effect(&event);
         if effect == Effect::Refresh {
             self.pass_open_decision_points();
@@ -249,6 +255,8 @@ impl GameState3PEventHandler for GameState3P {
                     }
                 }
 
+                self.players[actor].forbidden_discards =
+                    self.rule.kuikae_discards(MeldType::Pon, tile, &form_tiles);
                 self.players[actor].melds.push(Meld {
                     meld_type: MeldType::Pon,
                     tiles: form_tiles,
@@ -260,12 +268,6 @@ impl GameState3PEventHandler for GameState3P {
                 self.phase = Phase::WaitAct;
                 self.active_players = vec![actor as u8];
                 self.needs_tsumo = false;
-                // Kuikae (swap-calling) forbidden: cannot discard the
-                // same tile type that was just pon'd.
-                self.players[actor].forbidden_discards.clear();
-                if self.rule.kuikae_forbidden {
-                    self.players[actor].forbidden_discards.push(tile);
-                }
             }
             MjaiEvent::Chi {
                 actor,
@@ -441,6 +443,12 @@ impl GameState3PEventHandler for GameState3P {
                 self.is_after_kan = true;
             }
             MjaiEvent::Hora { .. } | MjaiEvent::Ryukyoku { .. } | MjaiEvent::EndKyoku => {
+                event.apply_terminal_scores(
+                    self.players
+                        .each_mut()
+                        .map(|p| (&mut p.score, &mut p.score_delta)),
+                    &mut self.riichi_sticks,
+                );
                 self.is_done = true;
             }
             _ => {}
@@ -471,6 +479,7 @@ impl GameState3PEventHandler for GameState3P {
                 if let Some(idx) = self.players[s].hand.iter().position(|&x| x == t) {
                     self.players[s].hand.remove(idx);
                 }
+                self.players[s].forbidden_discards.clear();
                 self.players[s].hand.sort();
                 self.players[s].discards.push(t);
                 self.players[s].discard_from_hand.push(!is_tsumogiri);
@@ -566,6 +575,9 @@ impl GameState3PEventHandler for GameState3P {
                     .find(|&(_, &f)| f != *seat)
                     .map(|(&t, _)| t);
                 let discarder = from_who.max(0) as u8;
+                self.players[*seat].forbidden_discards = ct
+                    .map(|called| self.rule.kuikae_discards(*meld_type, called, tiles))
+                    .unwrap_or_default();
                 self.players[*seat].melds.push(Meld {
                     meld_type: *meld_type,
                     tiles: tiles.clone(),

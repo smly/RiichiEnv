@@ -7,7 +7,7 @@ use crate::observation::Observation;
 use crate::parser::tid_to_mjai;
 use crate::replay::Action as LogAction;
 use crate::replay::MjaiEvent;
-use crate::replay::mjai_replay::{FOUR_KAN_DRAW, canonical_draw_reason};
+use crate::replay::mjai_replay::{FOUR_KAN_DRAW, NINE_TERMINALS_DRAW, canonical_draw_reason};
 use crate::rule::GameRule;
 use crate::types::{Conditions, INITIAL_HAND_SIZE, Meld, MeldType, WinResult, Wind};
 
@@ -429,7 +429,7 @@ impl GameState {
                         }
                     }
                     ActionType::KyushuKyuhai => {
-                        self._trigger_ryukyoku("kyushu_kyuhai");
+                        self._trigger_ryukyoku(NINE_TERMINALS_DRAW);
                     }
                     ActionType::Riichi => {
                         // Declare Riichi. `!riichi_stage` guards against a
@@ -1156,32 +1156,8 @@ impl GameState {
                 self.current_player = claimer;
                 self.phase = Phase::WaitAct;
                 self.active_players = vec![claimer];
-                self.players[claimer as usize].forbidden_discards.clear();
-
-                if action.action_type == ActionType::Pon {
-                    self.players[claimer as usize].forbidden_discards.push(tile);
-                } else if action.action_type == ActionType::Chi {
-                    self.players[claimer as usize].forbidden_discards.push(tile);
-                    let t34 = tile / 4;
-                    let mut consumed_34: Vec<u8> =
-                        action.consume_tiles.iter().map(|&x| x / 4).collect();
-                    consumed_34.sort();
-                    if consumed_34[0] == t34 + 1 && consumed_34[1] == t34 + 2 {
-                        if t34 % 9 <= 5 {
-                            self.players[claimer as usize]
-                                .forbidden_discards
-                                .push((t34 + 3) * 4);
-                        }
-                    } else if t34 >= 2
-                        && consumed_34[1] == t34 - 1
-                        && consumed_34[0] == t34 - 2
-                        && t34 % 9 >= 3
-                    {
-                        self.players[claimer as usize]
-                            .forbidden_discards
-                            .push((t34 - 3) * 4);
-                    }
-                }
+                self.players[claimer as usize].forbidden_discards =
+                    self.rule.kuikae_discards(meld_type, tile, &tiles);
 
                 if action.action_type == ActionType::Daiminkan {
                     self._resolve_kan(claimer, action.clone());
@@ -1902,11 +1878,14 @@ impl GameState {
             let mut ev = serde_json::Map::new();
             ev.insert("type".to_string(), Value::String("ryukyoku".to_string()));
             ev.insert("reason".to_string(), Value::String(final_reason.clone()));
+            if reason == NINE_TERMINALS_DRAW {
+                ev.insert("actor".to_string(), self.current_player.into());
+            }
             // Riichi deposits were already recorded by reach_accepted.
             // An abortive draw itself transfers no points.
             let deltas: Vec<i32> = if matches!(
                 reason,
-                "kyushu_kyuhai" | "sufuurenta" | FOUR_KAN_DRAW | "suucha_riichi" | "sanchaho"
+                NINE_TERMINALS_DRAW | "sufuurenta" | FOUR_KAN_DRAW | "suucha_riichi" | "sanchaho"
             ) {
                 vec![0; NP]
             } else {

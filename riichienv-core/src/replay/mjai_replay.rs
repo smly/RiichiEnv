@@ -61,6 +61,8 @@ impl KyokuIterator {
     }
 }
 
+pub(crate) const NINE_TERMINALS_DRAW: &str = "kyushu_kyuhai";
+
 pub(crate) const FOUR_KAN_DRAW: &str = "suukansanra";
 
 /// Older RiichiEnv callers may still pass the previous four-kan draw reason.
@@ -159,12 +161,14 @@ pub enum MjaiEvent {
         fu: Option<u32>,
         han: Option<u32>,
         #[serde(default)]
-        scores: Option<Vec<i32>>, // Scores AFTER hor
+        scores: Option<Vec<i32>>, // Scores after this event
         #[serde(alias = "deltas")]
         delta: Option<Vec<i32>>,
     },
     #[serde(rename = "ryukyoku")]
     Ryukyoku {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        actor: Option<usize>,
         reason: Option<String>,
         tehais: Option<Vec<Vec<String>>>, // Revealed hands
         #[serde(alias = "deltas")]
@@ -179,6 +183,54 @@ pub enum MjaiEvent {
     EndKyoku,
     #[serde(other)]
     Other,
+}
+
+impl MjaiEvent {
+    /// Apply one settlement to the balances left by reach_accepted and any earlier hora.
+    pub(crate) fn apply_terminal_scores<const N: usize>(
+        &self,
+        players: [(&mut i32, &mut i32); N], // (score, cumulative settlement delta)
+        riichi_sticks: &mut u32,
+    ) {
+        let (scores, deltas) = match self {
+            Self::Hora { scores, delta, .. } | Self::Ryukyoku { scores, delta, .. } => {
+                (scores, delta)
+            }
+            _ => return,
+        };
+        // A sanma log may include a fourth, unused seat. Require all active seats.
+        let scores = scores.as_deref().and_then(|v| v.first_chunk::<N>());
+        let deltas = deltas.as_deref().and_then(|v| v.first_chunk::<N>());
+        let Some(values) = scores.or(deltas) else {
+            return;
+        };
+
+        let mut settled = [(0, 0); N];
+        for (i, (score, round_delta)) in players.iter().enumerate() {
+            let current = i64::from(**score);
+            let value = i64::from(values[i]);
+            let delta = if scores.is_some() {
+                value - current
+            } else {
+                value
+            };
+            // Validate every seat before applying any part of the settlement.
+            let (Ok(total), Ok(net)) = (
+                (current + delta).try_into(),
+                (i64::from(**round_delta) + delta).try_into(),
+            ) else {
+                return;
+            };
+            settled[i] = (total, net);
+        }
+        for ((score, round_delta), (total, net)) in players.into_iter().zip(settled) {
+            *score = total;
+            *round_delta = net;
+        }
+        if matches!(self, Self::Hora { .. }) {
+            *riichi_sticks = 0;
+        }
+    }
 }
 
 #[cfg(feature = "python")]
@@ -263,6 +315,23 @@ impl KyokuBuilder {
             has_calls: false,
             pending_hule: Vec::new(),
         }
+    }
+
+    fn nine_terminals_seat(&self, actor: Option<usize>) -> PyResult<usize> {
+        // Older MJAI logs omit the declaring seat. Use the opening hand or most recent draw.
+        let seat = actor.or_else(|| {
+            let last = self
+                .actions
+                .iter()
+                .rev()
+                .find(|action| !matches!(action, Action::Dora { .. } | Action::Other(_)));
+            match last {
+                Some(Action::DealTile { seat, .. }) => Some(*seat),
+                None => self.hands.iter().position(|hand| hand.len() == 14),
+                _ => None,
+            }
+        });
+        super::validate_nine_terminals_seat(seat, self.hands.len()).map_err(PyValueError::new_err)
     }
 
     fn flush_pending_hule(&mut self) {
@@ -376,7 +445,7 @@ impl MjaiReplay {
                 }
                 _ => {
                     if let Some(ref mut b) = builder {
-                        Self::process_event(b, event);
+                        Self::process_event(b, event)?;
                     }
                 }
             }
@@ -412,7 +481,7 @@ impl MjaiReplay {
 
 #[cfg(feature = "python")]
 impl MjaiReplay {
-    fn process_event(builder: &mut KyokuBuilder, event: MjaiEvent) {
+    fn process_event(builder: &mut KyokuBuilder, event: MjaiEvent) -> PyResult<()> {
         // Flush pending hora batch before any non-Hora event
         if !matches!(event, MjaiEvent::Hora { .. }) {
             builder.flush_pending_hule();
@@ -636,7 +705,9 @@ impl MjaiReplay {
                 });
             }
             MjaiEvent::Ryukyoku {
+                actor,
                 reason,
+                tehais,
                 delta,
                 scores,
                 ..
@@ -646,16 +717,43 @@ impl MjaiReplay {
                 } else if let Some(d) = delta {
                     for (i, val) in d.iter().enumerate() {
                         if i < builder.end_scores.len() {
-                            let riichi_cost = if builder.reached[i] { 1000 } else { 0 };
+                            // A triple ron cancels riichi on the declaration discard.
+                            let paid = if reason.as_deref() == Some("sanchaho") {
+                                builder.reach_accepted[i]
+                            } else {
+                                builder.reached[i]
+                            };
+                            let riichi_cost = if paid { 1000 } else { 0 };
                             builder.end_scores[i] = builder.scores[i] + val - riichi_cost;
                         }
                     }
                 }
-                let draw = if reason.as_deref().map(canonical_draw_reason) == Some(FOUR_KAN_DRAW) {
+                let draw_type = match reason.as_deref().map(canonical_draw_reason) {
+                    Some(NINE_TERMINALS_DRAW) => Some(super::NINE_TERMINALS_LIUJU),
+                    Some("sufuurenta") => Some(super::FOUR_WINDS_LIUJU),
+                    Some(FOUR_KAN_DRAW) => Some(super::FOUR_KAN_LIUJU),
+                    Some("suucha_riichi") => Some(super::FOUR_RIICHI_LIUJU),
+                    Some("sanchaho") => Some(super::TRIPLE_RON_LIUJU),
+                    _ => None,
+                };
+                let draw = if let Some(lj_type) = draw_type {
+                    let (seat, tiles) = if lj_type == super::NINE_TERMINALS_LIUJU {
+                        let seat = builder.nine_terminals_seat(actor)?;
+                        let tiles = tehais
+                            .as_ref()
+                            .and_then(|hands| hands.get(seat))
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|t| mjai_to_tid(t))
+                            .collect();
+                        (seat, tiles)
+                    } else {
+                        (actor.unwrap_or(0), vec![])
+                    };
                     Action::LiuJu {
-                        lj_type: super::FOUR_KAN_LIUJU,
-                        seat: 0,
-                        tiles: vec![],
+                        lj_type,
+                        seat,
+                        tiles,
                     }
                 } else {
                     Action::NoTile
@@ -664,6 +762,7 @@ impl MjaiReplay {
             }
             _ => {}
         }
+        Ok(())
     }
 }
 

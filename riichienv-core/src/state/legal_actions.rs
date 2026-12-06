@@ -404,23 +404,9 @@ impl GameStateLegalActions for GameState {
             let t_val = tile / 4;
             if t_val < 27 {
                 let check_chi_kuikae = |c1: u8, c2: u8| -> bool {
-                    let mut forbidden_34 = Vec::new();
-                    if self.rule.kuikae_forbidden {
-                        forbidden_34.push(t_val);
-                        let mut cons_34 = [c1 / 4, c2 / 4];
-                        cons_34.sort();
-                        if cons_34[0] == t_val + 1 && cons_34[1] == t_val + 2 {
-                            if t_val % 9 <= 5 {
-                                forbidden_34.push(t_val + 3);
-                            }
-                        } else if t_val >= 2
-                            && cons_34[1] == t_val - 1
-                            && cons_34[0] == t_val - 2
-                            && t_val % 9 >= 3
-                        {
-                            forbidden_34.push(t_val - 3);
-                        }
-                    }
+                    let forbidden = self
+                        .rule
+                        .kuikae_discards(MeldType::Chi, tile, &[tile, c1, c2]);
                     let mut used_c1 = false;
                     let mut used_c2 = false;
                     for &t in hand.iter() {
@@ -432,7 +418,7 @@ impl GameStateLegalActions for GameState {
                             used_c2 = true;
                             continue;
                         }
-                        if !forbidden_34.contains(&(t / 4)) {
+                        if !forbidden.iter().any(|f| f / 4 == t / 4) {
                             return true;
                         }
                     }
