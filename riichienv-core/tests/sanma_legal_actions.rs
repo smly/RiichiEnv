@@ -190,10 +190,8 @@ fn reported_position(rule: GameRule) -> GameState3P {
     state
 }
 
-fn replay_mjai(live: &GameState3P) -> GameState3P {
-    let mut replay = GameState3P::new(3, true, None, 0, live.rule);
-    replay.validate_actions = true;
-    for event in &live.mjai_log {
+fn apply_mjai_log(replay: &mut GameState3P, log: &[String]) {
+    for event in log {
         replay.apply_mjai_event(serde_json::from_str(event).unwrap());
         assert!(
             replay.last_error.is_none(),
@@ -201,6 +199,12 @@ fn replay_mjai(live: &GameState3P) -> GameState3P {
             replay.last_error
         );
     }
+}
+
+fn replay_mjai(rule: GameRule, log: &[String]) -> GameState3P {
+    let mut replay = GameState3P::new(3, true, None, 0, rule);
+    replay.validate_actions = true;
+    apply_mjai_log(&mut replay, log);
     replay
 }
 
@@ -220,7 +224,7 @@ fn no_yaku_kita_wait_blocks_later_same_turn_ron() {
         discard(&mut state, 0, 0); // Dealer's 1m.
         discard(&mut state, 1, 29); // South's West.
         // In the recorded hand West can pon or pass on South's discard.
-        let replay = replay_mjai(&state);
+        let replay = replay_mjai(rule, &state.mjai_log);
         for state in [&state, &replay] {
             let actions: HashSet<_> = state
                 ._get_legal_actions_internal(2)
@@ -236,15 +240,24 @@ fn no_yaku_kita_wait_blocks_later_same_turn_ron() {
 fn temporary_kita_furiten_clears_after_the_players_turn() {
     for rule in rules() {
         let mut state = reported_position(rule);
+        // step() logs the kita and the dealer's replacement draw together.
+        let after_kita = state.mjai_log.len() + 1;
         act(&mut state, 0, ActionType::Kita);
         assert!(state.players[2].missed_agari_doujun);
+        let mut replay = replay_mjai(rule, &state.mjai_log[..after_kita]);
+        assert!(replay.players[2].missed_agari_doujun);
+
         discard(&mut state, 0, 0);
         discard(&mut state, 1, 29);
         pass_all(&mut state);
         assert_eq!(state.current_player, 2);
+        apply_mjai_log(&mut replay, &state.mjai_log[after_kita..]);
+        assert!(replay.players[2].missed_agari_doujun);
+
+        let before_discard = state.mjai_log.len();
         let drawn = state.drawn_tile.unwrap();
         discard(&mut state, 2, drawn / 4);
-        let replay = replay_mjai(&state);
+        apply_mjai_log(&mut replay, &state.mjai_log[before_discard..]);
         for state in [&state, &replay] {
             assert!(!state.players[2].missed_agari_doujun);
             let (claims, _) = state._get_claim_actions_for_player(2, 1, 116);
