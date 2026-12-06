@@ -331,9 +331,7 @@ impl KyokuBuilder {
                 _ => None,
             }
         });
-        seat.filter(|&s| s < self.hands.len()).ok_or_else(|| {
-            PyValueError::new_err("Nine-terminals draw requires a declaring seat or preceding draw")
-        })
+        super::validate_nine_terminals_seat(seat, self.hands.len()).map_err(PyValueError::new_err)
     }
 
     fn flush_pending_hule(&mut self) {
@@ -732,25 +730,26 @@ impl MjaiReplay {
                 }
                 let draw_type = match reason.as_deref().map(canonical_draw_reason) {
                     Some(NINE_TERMINALS_DRAW) => Some(super::NINE_TERMINALS_LIUJU),
-                    Some("sufuurenta") => Some(2),
+                    Some("sufuurenta") => Some(super::FOUR_WINDS_LIUJU),
                     Some(FOUR_KAN_DRAW) => Some(super::FOUR_KAN_LIUJU),
-                    Some("suucha_riichi") => Some(4),
+                    Some("suucha_riichi") => Some(super::FOUR_RIICHI_LIUJU),
                     Some("sanchaho") => Some(super::TRIPLE_RON_LIUJU),
                     _ => None,
                 };
                 let draw = if let Some(lj_type) = draw_type {
-                    let seat = if lj_type == super::NINE_TERMINALS_LIUJU {
-                        builder.nine_terminals_seat(actor)?
+                    let (seat, tiles) = if lj_type == super::NINE_TERMINALS_LIUJU {
+                        let seat = builder.nine_terminals_seat(actor)?;
+                        let tiles = tehais
+                            .as_ref()
+                            .and_then(|hands| hands.get(seat))
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|t| mjai_to_tid(t))
+                            .collect();
+                        (seat, tiles)
                     } else {
-                        actor.unwrap_or(0)
+                        (actor.unwrap_or(0), vec![])
                     };
-                    let tiles = tehais
-                        .as_ref()
-                        .and_then(|hands| hands.get(seat))
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|t| mjai_to_tid(t))
-                        .collect();
                     Action::LiuJu {
                         lj_type,
                         seat,

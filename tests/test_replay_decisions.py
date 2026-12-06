@@ -17,23 +17,7 @@ def discards(obs):
     return {json.loads(a.to_mjai())["pai"] for a in obs.legal_actions() if a.action_type == ActionType.DISCARD}
 
 
-@pytest.mark.parametrize("preset", ["tenhou", "mjsoul"])
-@pytest.mark.parametrize("forbidden", [True, False])
-@pytest.mark.parametrize(
-    ("players", "call", "consumed", "restricted"),
-    [
-        (4, "chi", ["2p", "3p"], {"1p", "4p"}),
-        (4, "chi", ["5pr", "6p"], {"4p", "7p"}),
-        (4, "chi", ["3p", "5pr"], {"4p"}),
-        (4, "pon", ["4p", "4p"], {"4p"}),
-        (3, "pon", ["4p", "4p"], {"4p"}),
-    ],
-)
-def test_kuikae_ends_after_callers_first_discard(tmp_path, preset, forbidden, players, call, consumed, restricted):
-    # Replay evidence: 251115-3121a605-6821-4b97-958f-01d1ef10d8ed (4p chi);
-    # 2009093000gm-00a9-0000-1b256aab (chi using a red five).
-    rule = getattr(GameRule, f"default_{preset}")()
-    rule.kuikae_forbidden = forbidden
+def kuikae_events(players, call, consumed):
     hands = [
         "1s 2s 3s 5s 7s 8s 9s E S W P C F".split(),
         [*consumed, *"1p 4p 7p 9p 1m 9m 2s 3s 5s 6s P".split()],
@@ -62,7 +46,27 @@ def test_kuikae_ends_after_callers_first_discard(tmp_path, preset, forbidden, pl
             [dict(type="tsumo", actor=seat, pai="8p"), dict(type="dahai", actor=seat, pai="8p", tsumogiri=True)]
         )
     events.extend([dict(type="ryukyoku"), dict(type="end_kyoku")])
+    return events
 
+
+@pytest.mark.parametrize("preset", ["tenhou", "mjsoul"])
+@pytest.mark.parametrize("forbidden", [True, False])
+@pytest.mark.parametrize(
+    ("players", "call", "consumed", "restricted"),
+    [
+        (4, "chi", ["2p", "3p"], {"1p", "4p"}),
+        (4, "chi", ["5pr", "6p"], {"4p", "7p"}),
+        (4, "chi", ["3p", "5pr"], {"4p"}),
+        (4, "pon", ["4p", "4p"], {"4p"}),
+        (3, "pon", ["4p", "4p"], {"4p"}),
+    ],
+)
+def test_kuikae_ends_after_callers_first_discard(tmp_path, preset, forbidden, players, call, consumed, restricted):
+    # Replay evidence: 251115-3121a605-6821-4b97-958f-01d1ef10d8ed (4p chi);
+    # 2009093000gm-00a9-0000-1b256aab (chi using a red five).
+    rule = getattr(GameRule, f"default_{preset}")()
+    rule.kuikae_forbidden = forbidden
+    events = kuikae_events(players, call, consumed)
     hand = read_hand(tmp_path, events, preset)
     steps = [
         discards(obs)
@@ -80,6 +84,40 @@ def test_kuikae_ends_after_callers_first_discard(tmp_path, preset, forbidden, pl
     after_call, next_turn = steps
     assert {"1p", "4p", "7p"} & after_call == {"1p", "4p", "7p"} - (restricted if forbidden else set())
     assert {"1p", "4p", "7p"} <= next_turn
+
+
+@pytest.mark.parametrize(
+    ("players", "call", "consumed"),
+    [
+        (3, "pon", ["4p", "4p"]),
+        (4, "pon", ["4p", "4p"]),
+        (4, "chi", ["2p", "3p"]),
+    ],
+)
+@pytest.mark.parametrize("forbidden", [True, False])
+def test_step_honors_kuikae_setting(players, call, consumed, forbidden):
+    start, draw, discard, meld, *_ = kuikae_events(players, call, consumed)
+    rule = GameRule.default_tenhou()
+    rule.kuikae_forbidden = forbidden
+    env = RiichiEnv(game_mode=f"{players}p-red-single", rule=rule, validate_actions=True)
+    env.apply_event(start)
+    env.apply_event(draw)
+
+    offers = env.step({0: env.get_observation(0).select_action_from_mjai(discard)})
+    replies = {s: obs.select_action_from_mjai(meld if s == 1 else {"type": "none"}) for s, obs in offers.items()}
+    assert replies[1] is not None
+    obs = env.step(replies)[1]
+    assert env.last_error is None
+    offered_discards = discards(obs)
+    assert ("4p" in offered_discards) == (not forbidden)
+    if call == "chi":
+        assert ("1p" in offered_discards) == (not forbidden)
+
+    tile = "9p" if forbidden else "4p"
+    env.step({1: obs.select_action_from_mjai({"type": "dahai", "actor": 1, "pai": tile})})
+    assert env.last_error is None
+    last_discard = next(e for e in reversed(env.mjai_log) if e["type"] == "dahai")
+    assert (last_discard["actor"], last_discard["pai"]) == (1, tile)
 
 
 def nine_terminals_hand(players):
@@ -112,13 +150,20 @@ def nine_terminals_hand(players):
 
 @pytest.mark.parametrize("players", [3, 4])
 @pytest.mark.parametrize("explicit_actor", [False, True])
-def test_nine_terminals_is_the_drawers_decision(tmp_path, players, explicit_actor):
+@pytest.mark.parametrize("revealed", [False, True])
+def test_nine_terminals_is_the_drawers_decision(tmp_path, players, explicit_actor, revealed):
     events = nine_terminals_hand(players)
     seat = events[1]["actor"]
     if explicit_actor:
         events[2]["actor"] = seat
+    tiles = []
+    if revealed:
+        hands = [h.copy() for h in events[0]["tehais"]]
+        hands[seat].append(events[1]["pai"])
+        events[2]["tehais"] = hands
+        tiles = mjai_to_mpsz_list(hands[seat])
     hand = read_hand(tmp_path, events)
-    assert hand.events()[-1] == {"name": "LiuJu", "data": {"type": 1, "seat": seat, "tiles": []}}
+    assert hand.events()[-1] == {"name": "LiuJu", "data": {"type": 1, "seat": seat, "tiles": tiles}}
     [(observed_seat, obs, act)] = hand.steps(skip_single_action=False)
     assert observed_seat == seat
     assert act.action_type == ActionType.KYUSHU_KYUHAI
@@ -178,10 +223,33 @@ def test_automatic_draw_keeps_reason_without_a_player_decision(tmp_path, reason,
     # Four winds: 240510-3db4ddea-fc1b-46c6-a062-04c676105f63, hand 1.
     events = nine_terminals_hand(4)
     events[2]["reason"] = reason
+    events[2]["tehais"] = events[0]["tehais"]
     hand = read_hand(tmp_path, events)
     last = hand.events()[-1]
     assert (last["name"], last["data"].get("type")) == (("LiuJu", code) if code else ("NoTile", None))
+    if code is not None:
+        assert last["data"]["tiles"] == []
     assert not list(hand.steps(skip_single_action=False))
+
+
+@pytest.mark.parametrize("players", [3, 4])
+@pytest.mark.parametrize("actor", [None, 9])
+def test_nine_terminals_reports_missing_or_out_of_range_seat(tmp_path, players, actor):
+    start, draw, declaration, *_ = nine_terminals_hand(players)
+    events = [start]
+    if actor is None:
+        message = "requires a declaring seat or preceding draw"
+    else:
+        events.append(draw)
+        declaration["actor"] = actor
+        message = f"seat {actor} is out of range for a {players}-player game"
+    events.append(declaration)
+    with pytest.raises(ValueError, match=message):
+        read_hand(tmp_path, events)
+    env = RiichiEnv(game_mode=f"{players}p-red-single", validate_actions=True)
+    for event in events:
+        env.apply_event(event)
+    assert message in env.last_error
 
 
 def test_triple_ron_cancels_only_the_unaccepted_riichi(tmp_path):

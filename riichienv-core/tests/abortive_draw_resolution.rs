@@ -629,6 +629,27 @@ mod riichi {
     }
 
     #[test]
+    fn log_abort_settles_the_fourth_riichi_only_if_its_discard_survives() {
+        // RecordLiuJu type 5 is triple ron, type 4 is four accepted riichis.
+        for (lj_type, fourth_score, sticks) in [(5, 25000, 3), (4, 24000, 4)] {
+            let mut s = fourth_riichi(GameRule::default_tenhou(), true);
+            assert_eq!(s.riichi_pending_acceptance, Some(3));
+            s.apply_log_action(&LogAction::LiuJu {
+                lj_type,
+                seat: 0,
+                tiles: vec![],
+            });
+            assert!(s.is_done);
+            assert_eq!(s.riichi_pending_acceptance, None);
+            assert_eq!(s.riichi_sticks, sticks);
+            assert_eq!(
+                s.players.each_ref().map(|p| p.score),
+                [24000, 24000, 24000, fourth_score]
+            );
+        }
+    }
+
+    #[test]
     fn four_riichi_without_ron_repeats_and_keeps_four_sticks() {
         let s = fourth_riichi(GameRule::default_tenhou(), false);
         assert_eq!(s.honba, 1);

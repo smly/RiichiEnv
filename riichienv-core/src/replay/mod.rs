@@ -100,17 +100,30 @@ impl Action {
 #[cfg(feature = "python")]
 const NINE_TERMINALS_LIUJU: u8 = 1;
 #[cfg(feature = "python")]
+const FOUR_WINDS_LIUJU: u8 = 2;
+#[cfg(feature = "python")]
 const FOUR_KAN_LIUJU: u8 = 3;
+#[cfg(feature = "python")]
+const FOUR_RIICHI_LIUJU: u8 = 4;
 pub(crate) const TRIPLE_RON_LIUJU: u8 = 5;
+
+pub(crate) fn validate_nine_terminals_seat(
+    seat: Option<usize>,
+    players: usize,
+) -> Result<usize, String> {
+    match seat {
+        Some(s) if s < players => Ok(s),
+        Some(s) => Err(format!(
+            "Nine-terminals declaring seat {s} is out of range for a {players}-player game"
+        )),
+        None => Err("Nine-terminals draw requires a declaring seat or preceding draw".into()),
+    }
+}
 
 #[cfg(feature = "python")]
 fn nine_terminals_action(seat: usize, players: usize) -> PyResult<(u8, EnvAction)> {
-    if seat >= players {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "Invalid nine-terminals declaring seat",
-        ));
-    }
-    let pid = seat as u8;
+    let pid = validate_nine_terminals_seat(Some(seat), players)
+        .map_err(pyo3::exceptions::PyValueError::new_err)? as u8;
     Ok((
         pid,
         EnvAction::new(ActionType::KyushuKyuhai, None, vec![], Some(pid)),

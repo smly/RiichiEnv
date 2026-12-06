@@ -12,8 +12,8 @@
 
 use crate::action::{Action, ActionType};
 use crate::parser::{mjai_to_tid, tid_to_mjai};
-use crate::replay::MjaiEvent;
 use crate::replay::mjai_replay::NINE_TERMINALS_DRAW;
+use crate::replay::{MjaiEvent, validate_nine_terminals_seat};
 use crate::rule::GameRule;
 
 /// What an event does to the open decision points.
@@ -121,7 +121,7 @@ pub fn chooser(event: &MjaiEvent, current_player: u8) -> Option<usize> {
         MjaiEvent::Ryukyoku { actor, reason, .. }
             if reason.as_deref() == Some(NINE_TERMINALS_DRAW) =>
         {
-            Some(actor.unwrap_or(usize::from(current_player)))
+            actor.or((current_player != u8::MAX).then_some(usize::from(current_player)))
         }
         _ => None,
     }
@@ -194,12 +194,13 @@ pub fn check(
     discarder: Option<usize>,
     chooser: Option<usize>,
 ) -> Result<(), String> {
+    if matches!(event, MjaiEvent::Ryukyoku { reason: Some(reason), .. } if reason == NINE_TERMINALS_DRAW)
+    {
+        validate_nine_terminals_seat(chooser, known_hands.len())?;
+    }
     let Some(seat) = chooser else {
         return Ok(());
     };
-    if matches!(event, MjaiEvent::Ryukyoku { .. }) && seat >= known_hands.len() {
-        return Err("Nine-terminals draw requires a declaring seat or preceding draw".into());
-    }
     if !known_hands.get(seat).copied().unwrap_or(false) {
         return Ok(());
     }

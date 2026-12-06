@@ -7,7 +7,7 @@ use crate::observation::Observation;
 use crate::parser::tid_to_mjai;
 use crate::replay::Action as LogAction;
 use crate::replay::MjaiEvent;
-use crate::replay::mjai_replay::{FOUR_KAN_DRAW, canonical_draw_reason};
+use crate::replay::mjai_replay::{FOUR_KAN_DRAW, NINE_TERMINALS_DRAW, canonical_draw_reason};
 use crate::rule::GameRule;
 use crate::types::{Conditions, INITIAL_HAND_SIZE, Meld, MeldType, WinResult, Wind};
 
@@ -429,7 +429,7 @@ impl GameState {
                         }
                     }
                     ActionType::KyushuKyuhai => {
-                        self._trigger_ryukyoku("kyushu_kyuhai");
+                        self._trigger_ryukyoku(NINE_TERMINALS_DRAW);
                     }
                     ActionType::Riichi => {
                         // Declare Riichi. `!riichi_stage` guards against a
@@ -1878,14 +1878,14 @@ impl GameState {
             let mut ev = serde_json::Map::new();
             ev.insert("type".to_string(), Value::String("ryukyoku".to_string()));
             ev.insert("reason".to_string(), Value::String(final_reason.clone()));
-            if reason == "kyushu_kyuhai" {
+            if reason == NINE_TERMINALS_DRAW {
                 ev.insert("actor".to_string(), self.current_player.into());
             }
             // Riichi deposits were already recorded by reach_accepted.
             // An abortive draw itself transfers no points.
             let deltas: Vec<i32> = if matches!(
                 reason,
-                "kyushu_kyuhai" | "sufuurenta" | FOUR_KAN_DRAW | "suucha_riichi" | "sanchaho"
+                NINE_TERMINALS_DRAW | "sufuurenta" | FOUR_KAN_DRAW | "suucha_riichi" | "sanchaho"
             ) {
                 vec![0; NP]
             } else {
