@@ -408,8 +408,12 @@ impl GameState3PEventHandler for GameState3P {
                             continue;
                         }
                         // For kita, only ron is possible (no pon/kan)
-                        let (legals, _missed) =
+                        let (legals, missed) =
                             self._get_claim_actions_for_player(i, actor as u8, tile);
+                        if missed {
+                            // A yakuless wait on the extracted North causes same-turn furiten.
+                            self.players[i as usize].missed_agari_doujun = true;
+                        }
                         let ron_only: Vec<_> = legals
                             .into_iter()
                             .filter(|a| a.action_type == crate::action::ActionType::Ron)
