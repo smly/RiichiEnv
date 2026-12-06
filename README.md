@@ -308,7 +308,7 @@ RiichiEnv provides two methods for applying MJAI events, designed for different 
 | `apply_event` | `apply_event(event)` | `None` | Replay parsing, training data generation |
 | `observe_event` | `observe_event(event, player_id)` | `Observation \| None` | Online inference (bot play) |
 
-**Why two methods?** `apply_event` is minimal — it only updates state, leaving observation timing to the caller. This is ideal for batch replay where all events are pre-determined. `observe_event` combines state update with observation retrieval in a single call, and encapsulates the logic of which events can produce legal actions. This avoids the caller having to manually skip non-action events (`start_game`, `dora`, `hora`, etc.) and separately call `get_observation()`.
+**Why two methods?** `apply_event` is minimal — it only updates state, leaving observation timing to the caller. This is ideal for batch replay where all events are pre-determined. `observe_event` combines state update with observation retrieval in a single call, and encapsulates the logic of which events can produce legal actions. This avoids the caller having to manually skip non-action events (`start_game`, `hora`, etc.) and separately call `get_observation()`.
 
 #### `apply_event(event)` — State update only
 
@@ -327,7 +327,7 @@ if obs.legal_actions():
 
 #### `observe_event(event, player_id)` — State update + observation
 
-Applies the event and returns an `Observation` if `player_id` has legal actions available. Returns `None` for events that never require decisions (`start_game`, `start_kyoku`, `dora`, `hora`, `ryukyoku`, etc.) and when the tracked player has no actions.
+Applies the event and returns an `Observation` if `player_id` has legal actions available. When an opponent declares kakan or kita while the previous kan's indicator is pending, the Tenhou preset offers ron on the declaration. The Mahjong Soul preset offers it on the following `dora` event, so the observation includes the revealed indicator. Other `dora` events return `None`.
 
 This is the recommended API for online inference — feed events one at a time and act whenever a non-`None` observation is returned.
 

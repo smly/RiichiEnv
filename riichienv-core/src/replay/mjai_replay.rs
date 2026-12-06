@@ -61,6 +61,16 @@ impl KyokuIterator {
     }
 }
 
+pub(crate) const FOUR_KAN_DRAW: &str = "suukansanra";
+
+/// Older RiichiEnv callers may still pass the previous four-kan draw reason.
+pub(crate) fn canonical_draw_reason(reason: &str) -> &str {
+    match reason {
+        "suukansansen" => FOUR_KAN_DRAW,
+        _ => reason,
+    }
+}
+
 /// Accept `start_game.id` as an integer or a string.
 fn seat_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     #[derive(Deserialize)]
@@ -554,20 +564,21 @@ impl MjaiReplay {
                 let hu_tile_id = if let Some(p) = pai {
                     parse_mjai_tile(&p)
                 } else {
-                    // Try to infer from last action
-                    // If Tsumo (actor == target), last action should be DealTile for actor
-                    // If Ron (actor != target), last action should be DiscardTile
-                    // Simplifying assumption: look at last action
-                    if let Some(last_action) = builder.actions.last() {
-                        match last_action {
-                            Action::DealTile { tile, .. } => *tile,
-                            Action::DiscardTile { tile, .. } => *tile,
-                            // Check for AddGang too (Chankan)?
-                            Action::AnGangAddGang { tiles, .. } => tiles[0], // AddGang
-                            _ => 0, // Fallback, though ideally shouldn't happen
+                    // A kan dora reveal can intervene between the winning tile and hora.
+                    let source = builder
+                        .actions
+                        .iter()
+                        .rev()
+                        .find(|a| !matches!(a, Action::Dora { .. }));
+                    match source {
+                        Some(Action::DealTile { tile, .. } | Action::DiscardTile { tile, .. }) => {
+                            *tile
                         }
-                    } else {
-                        0
+                        Some(Action::AnGangAddGang { tiles, .. }) => {
+                            tiles.first().copied().unwrap_or(0)
+                        }
+                        Some(Action::BaBei { .. }) => parse_mjai_tile("N"),
+                        _ => 0,
                     }
                 };
 
@@ -617,13 +628,19 @@ impl MjaiReplay {
                 builder.pending_hule.push(hule_data);
             }
             MjaiEvent::Kita { actor } => {
+                builder.has_calls = true;
                 builder.actions.push(Action::BaBei {
                     seat: actor,
                     moqie: false,
                     doras: None,
                 });
             }
-            MjaiEvent::Ryukyoku { delta, scores, .. } => {
+            MjaiEvent::Ryukyoku {
+                reason,
+                delta,
+                scores,
+                ..
+            } => {
                 if let Some(s) = scores {
                     builder.end_scores = s;
                 } else if let Some(d) = delta {
@@ -634,7 +651,16 @@ impl MjaiReplay {
                         }
                     }
                 }
-                builder.actions.push(Action::NoTile);
+                let draw = if reason.as_deref().map(canonical_draw_reason) == Some(FOUR_KAN_DRAW) {
+                    Action::LiuJu {
+                        lj_type: super::FOUR_KAN_LIUJU,
+                        seat: 0,
+                        tiles: vec![],
+                    }
+                } else {
+                    Action::NoTile
+                };
+                builder.actions.push(draw);
             }
             _ => {}
         }

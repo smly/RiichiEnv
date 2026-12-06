@@ -8,6 +8,7 @@ use crate::observation_3p::Observation3P;
 use crate::parser::tid_to_mjai;
 use crate::replay::Action as LogAction;
 use crate::replay::MjaiEvent;
+use crate::replay::mjai_replay::{FOUR_KAN_DRAW, canonical_draw_reason};
 use crate::rule::GameRule;
 use crate::types::{Conditions, INITIAL_HAND_SIZE, Meld, MeldType, WinResult, Wind};
 pub mod event_handler;
@@ -43,6 +44,8 @@ pub struct GameState3P {
     pub last_discard: Option<(u8, u8)>,
     pub current_claims: HashMap<u8, Vec<Action>>,
     pub pending_kan: Option<(u8, Action)>,
+    // Captured before kita can reveal a pending indicator. A ron still takes priority.
+    abort_on_unclaimed_kita: bool,
 
     pub oya: u8,
     pub honba: u8,
@@ -80,6 +83,7 @@ pub struct GameState3P {
     /// Empty when the seat has no decision to make. Without `validate_actions` only the
     /// offers to claim or rob a tile are kept, since passing a ron is furiten.
     pub decision_points: [Vec<Action>; NP],
+    deferred_ron: crate::decision_point::DeferredRon,
 
     pub riichi_sutehais: [Option<u8>; NP],
     pub last_tedashis: [Option<u8>; NP],
@@ -118,6 +122,7 @@ impl GameState3P {
             last_discard: None,
             current_claims: HashMap::new(),
             pending_kan: None,
+            abort_on_unclaimed_kita: false,
             oya: 0,
             honba: 0,
             kyoku_idx: 0,
@@ -142,6 +147,7 @@ impl GameState3P {
             validate_actions: false,
             known_hands: [true; NP],
             decision_points: Default::default(),
+            deferred_ron: Default::default(),
             riichi_sutehais: [None; NP],
             last_tedashis: [None; NP],
         };
@@ -509,10 +515,8 @@ impl GameState3P {
                             self._push_mjai_event(Value::Object(ev));
                         }
 
-                        // Reveal any pending kan doras from previous kans
-                        while self.wall.pending_kan_dora_count > 0 {
-                            self.wall.pending_kan_dora_count -= 1;
-                            self._reveal_kan_dora();
+                        if !self.rule.chankan_precedes_pending_kan_dora {
+                            self.reveal_pending_kan_doras();
                         }
 
                         let tile = act.tile.or(act.consume_tiles.first().copied()).unwrap_or(0);
@@ -1146,11 +1150,7 @@ impl GameState3P {
 
                 if let Some((pk_pid, pk_act)) = self.pending_kan.take() {
                     if pk_act.action_type == ActionType::Kita {
-                        // All players passed on kita ron — break ippatsu now
-                        for p in &mut self.players {
-                            p.ippatsu_cycle = false;
-                        }
-                        self.resolve_kita_rinshan(pk_pid);
+                        self.finish_unclaimed_kita(pk_pid);
                     } else {
                         // A pending ankan was logged when it was declared.
                         let log_declaration = pk_act.action_type != ActionType::Ankan;
@@ -1225,10 +1225,7 @@ impl GameState3P {
         }
 
         // Reveal pending kan doras before dahai event
-        while self.wall.pending_kan_dora_count > 0 {
-            self.wall.pending_kan_dora_count -= 1;
-            self._reveal_kan_dora();
-        }
+        self.reveal_pending_kan_doras();
 
         if !self.skip_mjai_logging {
             let mut ev = serde_json::Map::new();
@@ -1404,10 +1401,7 @@ impl GameState3P {
             }
 
             // Reveal any pending doras from previous kans
-            while self.wall.pending_kan_dora_count > 0 {
-                self.wall.pending_kan_dora_count -= 1;
-                self._reveal_kan_dora();
-            }
+            self.reveal_pending_kan_doras();
 
             // Ankan: always reveal dora immediately (before rinshan tsumo)
             // Daiminkan/Kakan: defer dora reveal until discard (dora event before dahai)
@@ -1606,6 +1600,7 @@ impl GameState3P {
         // A self-played round sees every hand; event mode sets these per round.
         self.known_hands = [true; NP];
         self.decision_points = Default::default();
+        self.deferred_ron = Default::default();
         self.oya = oya;
         self.kyoku_idx = oya;
         self.current_player = oya;
@@ -1619,6 +1614,7 @@ impl GameState3P {
         self.is_done = false;
         self.current_claims = HashMap::new();
         self.pending_kan = None;
+        self.abort_on_unclaimed_kita = false;
         self.is_rinshan_flag = false;
         self.wall.rinshan_draw_count = 0;
         self.wall.pending_kan_dora_count = 0;
@@ -1733,6 +1729,7 @@ impl GameState3P {
     }
 
     pub fn _trigger_ryukyoku(&mut self, reason: &str) {
+        let reason = canonical_draw_reason(reason);
         self._accept_riichi();
 
         let mut tenpai = [false; NP];
@@ -1851,7 +1848,7 @@ impl GameState3P {
             ev.insert("reason".to_string(), Value::String(final_reason.clone()));
             // Riichi deposits were already recorded by reach_accepted.
             // An abortive draw itself transfers no points.
-            let deltas: Vec<i32> = if matches!(reason, "kyushu_kyuhai" | "suukansansen") {
+            let deltas: Vec<i32> = if matches!(reason, "kyushu_kyuhai" | FOUR_KAN_DRAW) {
                 vec![0; NP]
             } else {
                 self.players.iter().map(|p| p.score_delta).collect()
@@ -1894,12 +1891,12 @@ impl GameState3P {
         // Sufuurenta requires all 4 players to discard the same wind tile.
         // With only 3 players this rule does not apply (MjSoul 3P confirmed).
 
-        // 2. Suukansansen (4 Kans)
+        // 2. Four kans by multiple players
         let kan_counts = self.kan_counts();
         if kan_counts.iter().sum::<usize>() >= 4
             && kan_counts.iter().filter(|&&count| count > 0).count() > 1
         {
-            return Some("suukansansen");
+            return Some(FOUR_KAN_DRAW);
         }
 
         // 3. Suucha Riichi (All Riichis) - disabled in 3P
@@ -1907,6 +1904,13 @@ impl GameState3P {
         // With only 3 players this rule does not apply (MjSoul 3P confirmed).
 
         None
+    }
+
+    fn reveal_pending_kan_doras(&mut self) {
+        while self.wall.pending_kan_dora_count > 0 {
+            self.wall.pending_kan_dora_count -= 1;
+            self._reveal_kan_dora();
+        }
     }
 
     pub fn _reveal_kan_dora(&mut self) {

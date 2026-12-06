@@ -7,6 +7,7 @@ use crate::observation::Observation;
 use crate::parser::tid_to_mjai;
 use crate::replay::Action as LogAction;
 use crate::replay::MjaiEvent;
+use crate::replay::mjai_replay::{FOUR_KAN_DRAW, canonical_draw_reason};
 use crate::rule::GameRule;
 use crate::types::{Conditions, INITIAL_HAND_SIZE, Meld, MeldType, WinResult, Wind};
 
@@ -81,6 +82,7 @@ pub struct GameState {
     /// Empty when the seat has no decision to make. Without `validate_actions` only the
     /// offers to claim or rob a tile are kept, since passing a ron is furiten.
     pub decision_points: [Vec<Action>; NP],
+    deferred_ron: crate::decision_point::DeferredRon,
 
     pub riichi_sutehais: [Option<u8>; NP], // Tile discarded when declaring riichi
     pub last_tedashis: [Option<u8>; NP],   // Last hand discard (not tsumogiri)
@@ -144,6 +146,7 @@ impl GameState {
             validate_actions: false,
             known_hands: [true; NP],
             decision_points: Default::default(),
+            deferred_ron: Default::default(),
             riichi_sutehais: [None; NP],
             last_tedashis: [None; NP],
         };
@@ -520,10 +523,8 @@ impl GameState {
                             self._push_mjai_event(Value::Object(ev));
                         }
 
-                        // Reveal any pending kan doras from previous kans
-                        while self.wall.pending_kan_dora_count > 0 {
-                            self.wall.pending_kan_dora_count -= 1;
-                            self._reveal_kan_dora();
+                        if !self.rule.chankan_precedes_pending_kan_dora {
+                            self.reveal_pending_kan_doras();
                         }
 
                         // Kakan Logic
@@ -1262,10 +1263,7 @@ impl GameState {
         }
 
         // Reveal pending kan doras before dahai event
-        while self.wall.pending_kan_dora_count > 0 {
-            self.wall.pending_kan_dora_count -= 1;
-            self._reveal_kan_dora();
-        }
+        self.reveal_pending_kan_doras();
 
         if !self.skip_mjai_logging {
             let mut ev = serde_json::Map::new();
@@ -1443,10 +1441,7 @@ impl GameState {
             }
 
             // Reveal any pending doras from previous kans
-            while self.wall.pending_kan_dora_count > 0 {
-                self.wall.pending_kan_dora_count -= 1;
-                self._reveal_kan_dora();
-            }
+            self.reveal_pending_kan_doras();
 
             // Ankan: always reveal dora immediately (before rinshan tsumo)
             // Daiminkan/Kakan: defer dora reveal until discard (dora event before dahai)
@@ -1645,6 +1640,7 @@ impl GameState {
         // A self-played round sees every hand; event mode sets these per round.
         self.known_hands = [true; NP];
         self.decision_points = Default::default();
+        self.deferred_ron = Default::default();
         let np = NP;
         self.oya = oya;
         self.kyoku_idx = oya;
@@ -1782,6 +1778,7 @@ impl GameState {
     }
 
     pub fn _trigger_ryukyoku(&mut self, reason: &str) {
+        let reason = canonical_draw_reason(reason);
         if reason == "sanchaho" {
             // Ron on the declaration discard prevents the riichi deposit,
             // including when three ron claims end in an abortive draw.
@@ -1909,7 +1906,7 @@ impl GameState {
             // An abortive draw itself transfers no points.
             let deltas: Vec<i32> = if matches!(
                 reason,
-                "kyushu_kyuhai" | "sufuurenta" | "suukansansen" | "suucha_riichi" | "sanchaho"
+                "kyushu_kyuhai" | "sufuurenta" | FOUR_KAN_DRAW | "suucha_riichi" | "sanchaho"
             ) {
                 vec![0; NP]
             } else {
@@ -1968,12 +1965,12 @@ impl GameState {
             }
         }
 
-        // 2. Suukansansen (4 Kans)
+        // 2. Four kans by multiple players
         let kan_counts = self.kan_counts();
         if kan_counts.iter().sum::<usize>() >= 4
             && kan_counts.iter().filter(|&&count| count > 0).count() > 1
         {
-            return Some("suukansansen");
+            return Some(FOUR_KAN_DRAW);
         }
 
         // 3. Suucha Riichi (Four Riichis)
@@ -1982,6 +1979,13 @@ impl GameState {
         }
 
         None
+    }
+
+    fn reveal_pending_kan_doras(&mut self) {
+        while self.wall.pending_kan_dora_count > 0 {
+            self.wall.pending_kan_dora_count -= 1;
+            self._reveal_kan_dora();
+        }
     }
 
     pub fn _reveal_kan_dora(&mut self) {

@@ -1,6 +1,6 @@
 # Game Rules Configuration
 
-Detailed game mechanics can be configured using the `GameRule` struct.
+RiichiEnv includes rule presets for two online mahjong platforms, Tenhou (`GameRule.default_tenhou()`) and Mahjong Soul (`GameRule.default_mjsoul()`). You can also configure individual rules through `GameRule`.
 
 > [!NOTE]
 > Configurable rule options are still under development and not yet exhaustive. If you find missing rules or have suggestions for additional configuration options, please report them via [GitHub Issues #43](https://github.com/smly/RiichiEnv/issues/43).
@@ -9,7 +9,7 @@ Detailed game mechanics can be configured using the `GameRule` struct.
 
 When a winning hand includes a Pao-triggering Yakuman (Daisangen or Daisuushii), the Pao player shares payment responsibility with the deal-in player (Ron) or bears it alone (Tsumo).
 
-For a **single Pao Yakuman** (e.g., Daisangen only), both platforms behave identically:
+For a **single Pao Yakuman** such as Daisangen, the Tenhou and Mahjong Soul presets use the same payment rules.
 
 - **Ron**: The total is split 50/50 between the Pao player and the deal-in player.
 - **Tsumo**: The Pao player pays the full amount. Other players pay nothing.
@@ -77,19 +77,62 @@ The dealer's 14 starting tiles have no real winning tile, but some yakuman depen
 
 ## Kan Dora Reveal Timing
 
-The timing of kan dora revelation is fixed and defines an invariant event order in the mjai event stream. The behavior differs between closed kan (ankan) and open kan (daiminkan/kakan):
+In the Tenhou and Mahjong Soul presets, the type of kan determines whether its dora counts when the player wins on the replacement tile (rinshan).
 
-**Ankan (closed kan):**
+| Successful kan | Does its dora count on a rinshan win? | MJAI sequence for an ordinary discard |
+|----------------|:------------------------------------:|---------------------------------------|
+| Ankan (closed kan) | Yes | `ankan` → `dora` → `tsumo` → `dahai` |
+| Daiminkan (open kan) or kakan (added kan) | No | `daiminkan` / `kakan` → `tsumo` → `dora` → `dahai` |
 
-Event order: `ankan` → `dora` → `tsumo`
+These sequences assume no earlier kan indicator is pending. In MJAI, `tsumo` records the draw. A win on that tile produces `tsumo` → `hora`. A riichi declaration on the replacement draw after an ankan inserts `reach` before `dahai`.
 
-The kan dora indicator is revealed immediately after the ankan declaration, before the rinshan tsumo draw. This means the new kan dora **applies** to a rinshan tsumo win.
+### Does the previous kan dora count for ron on kakan or kita?
 
-**Daiminkan / Kakan (open kan):**
+After drawing the replacement tile for a daiminkan or kakan, the player may declare a kakan or, in sanma, extract North (kita) before discarding. Either declaration can use a tile the player already held. At this point the **previous kan's indicator** is still pending.
 
-Event order: `daiminkan`/`kakan` → `tsumo` → `dora` → `dahai`
+| Preset | Previous kan's indicator at the ron check | Does its dora count on ron? |
+|--------|-------------------------------------------|:---------------------------:|
+| Tenhou | Still pending | No |
+| Mahjong Soul | Already revealed | Yes |
 
-The rinshan draw occurs first, then the kan dora indicator is revealed before the next discard. This means the new kan dora does **not** apply to a rinshan tsumo win from an open kan.
+```mermaid
+flowchart TD
+    Declare["Declare kakan or kita"] -->|Tenhou| TCheck{"Ron?"}
+    Declare -->|Mahjong Soul| MReveal["Reveal the previous indicator"]
+
+    TCheck -->|Yes| TRon["Score ron without the previous kan dora"]
+    TCheck -->|No| TReveal["Reveal the previous indicator"]
+    MReveal --> MCheck{"Ron?"}
+    MCheck -->|Yes| MRon["Score ron with the previous kan dora"]
+
+    TReveal --> Draw["Draw a replacement tile"]
+    MCheck -->|No| Draw
+```
+
+A successful kakan leaves its *own* indicator pending. Kita adds no new indicator.
+
+### Does kita end the hand after four kans?
+
+In sanma, ron on the extracted North takes priority under both presets. When one player owns all four kans, an unclaimed kita gives its declarer a replacement draw.
+
+When **two or more players** made the four kans, Tenhou can end the hand in a four-kan abortive draw (四槓散了, suukansanra). The fourth kan indicator must already be visible **when kita is declared**.
+
+```mermaid
+stateDiagram-v2
+    state "No ron on North" as Unclaimed
+    state "Fourth kan indicator" as Indicator
+    state "Draw a replacement tile" as Draw
+    state "Four-kan abortive draw" as Abort
+
+    Unclaimed --> Draw : Mahjong Soul
+    Unclaimed --> Indicator : Tenhou
+    Indicator --> Draw : Pending at declaration
+    Indicator --> Abort : Visible at declaration
+```
+
+The replacement tile can win the hand or be another North to extract. After riichi, only a newly drawn North can be extracted. If play reaches a discard and nobody claims ron on it, the hand ends in a four-kan abortive draw.
+
+RiichiEnv writes `suukansanra` as the MJAI `ryukyoku` reason for a four-kan draw in both 3P and 4P. Older logs may use `suukansansen` for the same draw.
 
 ## Platform-Specific Rule Presets
 
@@ -104,6 +147,10 @@ Differences in standard ranked match rules across major platforms.
 | `.is_daisuushii_double` | `False` | `True` |
 | `.yakuman_pao_is_liability_only` | `False` | `True` |
 | `.sanchaho_is_draw` | `True` | `False` |
+| `.dealer_first_discard_is_tedashi` | `False` | `True` |
 | `.heavenly_hand_picks_best_win_tile` | `False` | `True` |
+| `.chankan_precedes_pending_kan_dora` | `True` | `False` |
+| `.kita_ron_precedes_pending_kan_dora` | `True` | `False` |
+| `.kita_after_fourth_kan_aborts` | `True` | `False` |
 
 The same presets apply to both 4-player and 3-player (sanma) games. The number of players is determined automatically from the game mode or replay data.

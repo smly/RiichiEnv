@@ -44,6 +44,8 @@ describe('Viewer localization', () => {
         expect(ja.limit('3x-yakuman')).toBe('3倍役満');
         expect(new I18n('en').limit('3x-yakuman')).toBe('3x Yakuman');
         expect(ja.reason('kyushu_kyuhai')).toBe('九種九牌');
+        expect(ja.reason('suukansanra')).toBe('四槓散了');
+        expect(ja.reason('suukansansen')).toBe('四槓散了');
         expect(ja.yaku(1)).toBe('門前清自摸和');
         expect(new I18n('en').yaku(1)).toBe('Menzen Tsumo');
         expect(ja.text('{count} Points', { count: 8000 })).toBe('8000 点');
