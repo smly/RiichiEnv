@@ -75,6 +75,8 @@ macro_rules! apply_and_log {
 #[derive(Debug, Clone)]
 pub struct RiichiEnv {
     pub variant: GameStateVariant,
+    /// Reuse the constructor's first seeded deal if reset is called before play.
+    initial_deal_pending: bool,
 }
 
 #[pymethods]
@@ -115,6 +117,7 @@ impl RiichiEnv {
                 round_wind.unwrap_or(0),
                 rule.unwrap_or_default(),
             ),
+            initial_deal_pending: seed.is_some(),
         };
         with_variant_mut!(env, |s| s.validate_actions = validate_actions);
         Ok(env)
@@ -361,9 +364,7 @@ impl RiichiEnv {
     /// Return a deep copy of this environment (full game state clone).
     #[pyo3(name = "clone")]
     pub fn py_clone(&self) -> Self {
-        Self {
-            variant: self.variant.clone(),
-        }
+        self.clone()
     }
 
     pub fn __copy__(&self) -> Self {
@@ -810,9 +811,10 @@ impl RiichiEnv {
     /// and logs from the previous game are cleared. A new game is then started,
     /// emitting a fresh `start_game` event into the log.
     ///
-    /// An explicit seed restarts the wall sequence at the first deal of a
-    /// newly constructed environment with that seed. Omitting the seed continues
-    /// the current sequence. Supplying a wall skips the shuffle for this deal.
+    /// An explicit seed restarts the wall sequence. Constructing with that seed
+    /// and immediately calling `reset()` starts with the same deal. Once play
+    /// or a reset has started, omitting the seed continues the sequence.
+    /// Supplying a wall skips the shuffle for this deal.
     ///
     /// To re-initialize a single round within an ongoing game (e.g. for
     /// replay validation), pass explicit values for every parameter.
@@ -855,6 +857,8 @@ impl RiichiEnv {
             if let Some(seed) = seed {
                 s.seed = Some(seed);
                 s.wall.seed = Some(seed);
+            }
+            if seed.is_some() || self.initial_deal_pending {
                 s.wall.hand_index = 0;
             }
             s.reset();
@@ -867,6 +871,7 @@ impl RiichiEnv {
                 Some(scores.unwrap_or(default_scores)),
             );
         });
+        self.initial_deal_pending = false;
 
         let active = with_variant!(self, |s| s.active_players.clone());
         self.get_obs_py(py, Some(active))
@@ -883,6 +888,7 @@ impl RiichiEnv {
         actions: HashMap<u8, AnyAction>,
     ) -> PyResult<Py<PyAny>> {
         let actions: HashMap<u8, Action> = actions.into_iter().map(|(k, v)| (k, v.0)).collect();
+        self.initial_deal_pending = false;
         with_variant_mut!(self, |s| s.step(&actions));
         let has_error = with_variant!(self, |s| s.last_error.is_some());
         if has_error {
@@ -901,6 +907,7 @@ impl RiichiEnv {
     /// event application with observation retrieval.
     pub fn apply_event(&mut self, py: Python, event: Py<PyAny>) -> PyResult<()> {
         let (ev, json_val) = Self::parse_mjai_event(py, event)?;
+        self.initial_deal_pending = false;
         let is_start_game = matches!(ev, MjaiEvent::StartGame { .. });
         with_variant_mut!(self, |s| {
             apply_and_log!(s, ev, json_val, is_start_game);
@@ -923,6 +930,7 @@ impl RiichiEnv {
         player_id: u8,
     ) -> PyResult<Option<Py<PyAny>>> {
         let (ev, json_val) = Self::parse_mjai_event(py, event)?;
+        self.initial_deal_pending = false;
 
         // Events that never require a player decision.
         // Skipping the observation check for these avoids returning
