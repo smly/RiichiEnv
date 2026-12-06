@@ -159,7 +159,7 @@ pub enum MjaiEvent {
         fu: Option<u32>,
         han: Option<u32>,
         #[serde(default)]
-        scores: Option<Vec<i32>>, // Scores AFTER hor
+        scores: Option<Vec<i32>>, // Scores after this event
         #[serde(alias = "deltas")]
         delta: Option<Vec<i32>>,
     },
@@ -179,6 +179,54 @@ pub enum MjaiEvent {
     EndKyoku,
     #[serde(other)]
     Other,
+}
+
+impl MjaiEvent {
+    /// Apply one settlement to the balances left by reach_accepted and any earlier hora.
+    pub(crate) fn apply_terminal_scores<const N: usize>(
+        &self,
+        players: [(&mut i32, &mut i32); N], // (score, cumulative settlement delta)
+        riichi_sticks: &mut u32,
+    ) {
+        let (scores, deltas) = match self {
+            Self::Hora { scores, delta, .. } | Self::Ryukyoku { scores, delta, .. } => {
+                (scores, delta)
+            }
+            _ => return,
+        };
+        // A sanma log may include a fourth, unused seat. Require all active seats.
+        let scores = scores.as_deref().and_then(|v| v.first_chunk::<N>());
+        let deltas = deltas.as_deref().and_then(|v| v.first_chunk::<N>());
+        let Some(values) = scores.or(deltas) else {
+            return;
+        };
+
+        let mut settled = [(0, 0); N];
+        for (i, (score, round_delta)) in players.iter().enumerate() {
+            let current = i64::from(**score);
+            let value = i64::from(values[i]);
+            let delta = if scores.is_some() {
+                value - current
+            } else {
+                value
+            };
+            // Validate every seat before applying any part of the settlement.
+            let (Ok(total), Ok(net)) = (
+                (current + delta).try_into(),
+                (i64::from(**round_delta) + delta).try_into(),
+            ) else {
+                return;
+            };
+            settled[i] = (total, net);
+        }
+        for ((score, round_delta), (total, net)) in players.into_iter().zip(settled) {
+            *score = total;
+            *round_delta = net;
+        }
+        if matches!(self, Self::Hora { .. }) {
+            *riichi_sticks = 0;
+        }
+    }
 }
 
 #[cfg(feature = "python")]

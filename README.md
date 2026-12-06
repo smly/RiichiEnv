@@ -314,6 +314,8 @@ RiichiEnv provides two methods for applying MJAI events, designed for different 
 
 Applies an MJAI event dict to advance the game state. Observations must be retrieved separately via `get_observation(player_id)`. This is the right choice when replaying full game logs for training data generation, where all events are already known and observation timing is managed externally (e.g., by `KyokuStepIterator`).
 
+After a `hora` or `ryukyoku` event, `env.scores()` reflects the event's `scores` when supplied. If the event supplies only `deltas` (also accepted as `delta`), each seat's change is added to its current balance. Those balances already include any riichi deposits paid at `reach_accepted`. For multiple ron, each `hora` can supply its own payment or an absolute scoreboard. An event without scoring fields preserves the current balances.
+
 ```python
 env = RiichiEnv(game_mode="4p-red-half")
 env.apply_event({"type": "start_game"})

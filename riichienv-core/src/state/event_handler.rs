@@ -393,6 +393,12 @@ impl GameStateEventHandler for GameState {
                 // Kita is 3P only; ignored in 4P event handler
             }
             MjaiEvent::Hora { .. } | MjaiEvent::Ryukyoku { .. } | MjaiEvent::EndKyoku => {
+                event.apply_terminal_scores(
+                    self.players
+                        .each_mut()
+                        .map(|p| (&mut p.score, &mut p.score_delta)),
+                    &mut self.riichi_sticks,
+                );
                 self.is_done = true;
             }
             _ => {}

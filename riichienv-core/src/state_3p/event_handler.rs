@@ -441,6 +441,12 @@ impl GameState3PEventHandler for GameState3P {
                 self.is_after_kan = true;
             }
             MjaiEvent::Hora { .. } | MjaiEvent::Ryukyoku { .. } | MjaiEvent::EndKyoku => {
+                event.apply_terminal_scores(
+                    self.players
+                        .each_mut()
+                        .map(|p| (&mut p.score, &mut p.score_delta)),
+                    &mut self.riichi_sticks,
+                );
                 self.is_done = true;
             }
             _ => {}
