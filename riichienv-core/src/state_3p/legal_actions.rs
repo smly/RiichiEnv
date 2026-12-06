@@ -15,7 +15,7 @@ impl GameState3PLegalActions for GameState3P {
         hand.sort();
         let np: u8 = 3;
 
-        if self.is_done {
+        if self.is_done || self.deferred_ron.is_waiting() {
             return legals;
         }
 

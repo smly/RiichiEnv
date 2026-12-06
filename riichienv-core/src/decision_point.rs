@@ -13,6 +13,7 @@
 use crate::action::{Action, ActionType};
 use crate::parser::{mjai_to_tid, tid_to_mjai};
 use crate::replay::MjaiEvent;
+use crate::rule::GameRule;
 
 /// What an event does to the open decision points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +24,62 @@ pub enum Effect {
     Refresh,
     /// No decision points survive (game or round boundaries).
     Clear,
+}
+
+/// In event mode a declaration and the previous kan's indicator arrive as separate
+/// MJAI events. Dora changes the value of a winning hand, so responders must see
+/// the indicator at the right time. It cannot supply a yaku or make a seat eligible.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DeferredRon {
+    seats: Vec<u8>,
+    indicators_due: usize,
+}
+
+impl DeferredRon {
+    pub(crate) fn is_waiting(&self) -> bool {
+        !self.seats.is_empty()
+    }
+
+    pub(crate) fn indicators_due(
+        event: &MjaiEvent,
+        rule: &GameRule,
+        prior_kans: impl FnOnce() -> usize,
+        visible: usize,
+    ) -> usize {
+        let reveal_first = match event {
+            MjaiEvent::Kakan { .. } => !rule.chankan_precedes_pending_kan_dora,
+            MjaiEvent::Kita { .. } => !rule.kita_ron_precedes_pending_kan_dora,
+            _ => false,
+        };
+        if reveal_first {
+            (1 + prior_kans()).saturating_sub(visible)
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        effect: Effect,
+        dora: bool,
+        indicators_due: usize,
+        active_players: &mut Vec<u8>,
+    ) -> Effect {
+        if effect != Effect::Keep {
+            self.seats.clear();
+            self.indicators_due = indicators_due;
+            if indicators_due > 0 {
+                self.seats = std::mem::take(active_players);
+            }
+        } else if dora && self.indicators_due > 0 {
+            self.indicators_due -= 1;
+            if self.indicators_due == 0 && !self.seats.is_empty() {
+                *active_players = std::mem::take(&mut self.seats);
+                return Effect::Refresh;
+            }
+        }
+        effect
+    }
 }
 
 pub fn effect(event: &MjaiEvent) -> Effect {

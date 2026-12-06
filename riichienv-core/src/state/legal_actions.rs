@@ -14,7 +14,7 @@ impl GameStateLegalActions for GameState {
         let mut hand = self.players[pid_us].hand.clone();
         hand.sort();
 
-        if self.is_done {
+        if self.is_done || self.deferred_ron.is_waiting() {
             return legals;
         }
 

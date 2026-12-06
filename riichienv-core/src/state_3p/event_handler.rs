@@ -34,7 +34,17 @@ impl GameState3PEventHandler for GameState3P {
         if effect == Effect::Refresh {
             self.pass_open_decision_points();
         }
+        let indicators_due = decision_point::DeferredRon::indicators_due(
+            &event,
+            &self.rule,
+            || self.kan_counts().iter().sum(),
+            self.wall.dora_indicators.len(),
+        );
+        let dora = matches!(event, MjaiEvent::Dora { .. });
         self.update_from_mjai_event(event);
+        let effect =
+            self.deferred_ron
+                .update(effect, dora, indicators_due, &mut self.active_players);
         match effect {
             Effect::Clear => self.decision_points = Default::default(),
             Effect::Keep => {
@@ -103,6 +113,7 @@ impl GameState3PEventHandler for GameState3P {
                 self.last_discard = None;
                 self.current_claims.clear();
                 self.pending_kan = None;
+                self.abort_on_unclaimed_kita = false;
                 self.is_rinshan_flag = false;
                 self.is_first_turn = true;
                 self.riichi_pending_acceptance = None;

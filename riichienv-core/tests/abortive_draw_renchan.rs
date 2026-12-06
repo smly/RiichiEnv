@@ -92,7 +92,7 @@ macro_rules! renchan_tests {
             #[test]
             fn abortive_draws_repeat_in_orasu_and_extension() {
                 for rule in [GameRule::default_tenhou(), GameRule::default_mjsoul()] {
-                    let mut reasons = vec!["kyushu_kyuhai", "suukansansen"];
+                    let mut reasons = vec!["kyushu_kyuhai", "suukansanra"];
                     if $np == 4 {
                         reasons.extend(["sufuurenta", "suucha_riichi"]);
                         if rule.sanchaho_is_draw {

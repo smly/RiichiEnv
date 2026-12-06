@@ -103,9 +103,20 @@ macro_rules! regression_tests {
                 assert!(
                     events(&s.mjai_log)
                         .iter()
-                        .any(|e| e["reason"] == "suukansansen"),
+                        .any(|e| e["reason"] == "suukansanra"),
                     "four kans were bypassed after all-pass"
                 );
+            }
+
+            #[test]
+            fn legacy_four_kan_reason_emits_suukansanra() {
+                let mut s = fresh();
+                s.players[0].score_delta = -1000;
+                s.players[1].score_delta = 1000;
+                s._trigger_ryukyoku("suukansansen");
+                let ev = events(&s.mjai_log);
+                assert_eq!(ev[0]["reason"], "suukansanra");
+                assert_eq!(ev[0]["deltas"], serde_json::json!(vec![0; $np]));
             }
 
             #[test]
@@ -123,7 +134,7 @@ macro_rules! regression_tests {
                 assert!(
                     events(&s.mjai_log)
                         .iter()
-                        .any(|e| e["reason"] == "suukansansen"),
+                        .any(|e| e["reason"] == "suukansanra"),
                     "pon delayed four-kan abort"
                 );
             }
@@ -240,7 +251,7 @@ macro_rules! regression_tests {
                 assert!(
                     events(&s.mjai_log)
                         .iter()
-                        .any(|e| e["reason"] == "suukansansen")
+                        .any(|e| e["reason"] == "suukansanra")
                 );
             }
 
@@ -448,7 +459,7 @@ macro_rules! regression_tests {
                 assert_eq!(s.oya, 0);
                 let ev = events(&s.mjai_log);
                 assert!(
-                    ev.iter().any(|e| e["reason"] == "suukansansen"
+                    ev.iter().any(|e| e["reason"] == "suukansanra"
                         && e["deltas"] == serde_json::json!(vec![0; $np]))
                 );
             }
@@ -770,4 +781,104 @@ fn three_player_three_winds_and_three_riichi_continue() {
     assert_eq!(s.riichi_sticks, 3);
     assert!(s.players.iter().all(|p| p.riichi_declared));
     assert!(!events(&s.mjai_log).iter().any(|e| e["type"] == "ryukyoku"));
+}
+
+fn kita_after_four_kans(
+    rule: GameRule,
+    pending_indicator: bool,
+) -> riichienv_core::state_3p::GameState3P {
+    use riichienv_core::state_3p::GameState3P;
+    let mut s = GameState3P::new(3, false, Some(42), 0, rule);
+    s.players[0].melds = vec![kan(9), kan(10)];
+    s.players[1].melds = vec![kan(11), kan(12)];
+    s.players[0].hand = vec![0, 32, 60, 113, 116, 124, 128, 123];
+    s.players[1].hand = vec![1, 33, 61, 114, 117, 125, 129];
+    // P2 waits on North with honitsu and chun.
+    s.players[2].hand = riichienv_core::parser::parse_hand_internal("111234567s4777z")
+        .unwrap()
+        .0;
+    s.drawn_tile = Some(123);
+    s.wall.tiles[0] = 109; // replacement draw if kita survives
+    s.wall.rinshan_draw_count = 4;
+    s.wall.dora_indicators = vec![52, 56, 64, 68];
+    if pending_indicator {
+        s.players[0].melds[1] = Meld::new(MeldType::Kakan, vec![40, 41, 42, 43], true, 1, Some(40));
+        s.wall.pending_kan_dora_count = 1;
+    } else {
+        s.wall.dora_indicators.push(112);
+    }
+    s.is_first_turn = false;
+    s.mjai_log.clear();
+    s
+}
+
+#[test]
+fn unclaimed_kita_aborts_before_replacement_only_after_fourth_indicator() {
+    let tenhou = GameRule::default_tenhou();
+    let mjsoul = GameRule::default_mjsoul();
+    let early_reveal = GameRule {
+        kita_ron_precedes_pending_kan_dora: false,
+        ..tenhou
+    };
+    // Replay evidence for kita while the fourth kan indicator is still pending (#278).
+    // Tenhou 2017092023gm-00b9-0000-3c35d3bd (East 1, 0 honba) reveals dora, draws, discards, then ends in kan4.
+    // In Mahjong Soul 250607-fa574cd1-d8f6-49b9-bf9c-bcec969d9deb (South 3, 0 honba), the first kita reveals dora.
+    // The replacement is another North, and the second kita also gets a draw before the discard and kan4.
+    for (rule, pending, visible_at_response, abort_on_kita) in [
+        (tenhou, false, 5, true),
+        (mjsoul, false, 5, false),
+        (tenhou, true, 4, false),
+        (mjsoul, true, 5, false),
+        // Even with a custom early reveal, use the indicator state at declaration for kan4.
+        (early_reveal, true, 5, false),
+    ] {
+        for offer_ron in [false, true] {
+            let mut s = kita_after_four_kans(rule, pending);
+            s.players[2].missed_agari_doujun = !offer_ron;
+            s.step(&HashMap::from([(
+                0,
+                Action::new(ActionType::Kita, Some(123), vec![], Some(0)),
+            )]));
+            if offer_ron {
+                assert_eq!(s.active_players, vec![2]);
+                assert_eq!(s.wall.dora_indicators.len(), visible_at_response);
+                s.step(&HashMap::from([(
+                    2,
+                    Action::new(ActionType::Pass, None, vec![], Some(2)),
+                )]));
+            }
+            assert!(s.last_error.is_none());
+            let ev = events(&s.mjai_log);
+            assert_eq!(ev[0]["type"], "kita");
+            if abort_on_kita {
+                assert_eq!(ev[1]["type"], "ryukyoku");
+                assert_eq!(ev[1]["reason"], "suukansanra");
+                assert_eq!(ev[1]["deltas"], serde_json::json!([0, 0, 0]));
+                assert_eq!(s.wall.rinshan_draw_count, 4);
+            } else {
+                let expected = if pending {
+                    vec!["kita", "dora", "tsumo"]
+                } else {
+                    vec!["kita", "tsumo"]
+                };
+                assert_eq!(
+                    ev.iter()
+                        .map(|e| e["type"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                assert_eq!(s.drawn_tile, Some(109));
+                assert_eq!(s.wall.dora_indicators.len(), 5);
+                assert_eq!(s.wall.pending_kan_dora_count, 0);
+                s.step(&HashMap::from([(
+                    0,
+                    Action::new(ActionType::Discard, Some(109), vec![], Some(0)),
+                )]));
+                assert!(s.last_error.is_none());
+                let after_discard = events(&s.mjai_log);
+                assert_eq!(after_discard[ev.len()]["type"], "dahai");
+                assert_eq!(after_discard[ev.len() + 1]["reason"], "suukansanra");
+            }
+        }
+    }
 }

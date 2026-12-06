@@ -40,7 +40,8 @@ const reasons: Record<string, string> = {
     fanpai: 'Exhaustive draw',
     exhaustive_draw: 'Exhaustive draw',
     kyushu_kyuhai: 'Nine terminals',
-    suukansansen: 'Four kans',
+    suukansanra: 'Four kans',
+    suukansansen: 'Four kans', // Older RiichiEnv logs
     suucha_riichi: 'Four riichi',
     sanchaho: 'Triple ron',
     sufuurenta: 'Four winds',

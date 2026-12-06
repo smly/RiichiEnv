@@ -1235,7 +1235,7 @@ mod unit_tests {
         state.players[2].score_delta = 0;
 
         state._initialize_round(0, 0, 0, 0, None, None);
-        state._trigger_ryukyoku("suukansansen");
+        state._trigger_ryukyoku("suukansanra");
 
         let v: Value = state
             .mjai_log
@@ -1246,7 +1246,7 @@ mod unit_tests {
                 (ev["type"] == "ryukyoku").then_some(ev)
             })
             .expect("ryukyoku event should be logged");
-        assert_eq!(v["reason"], "suukansansen");
+        assert_eq!(v["reason"], "suukansanra");
 
         let deltas: Vec<i32> = serde_json::from_value(v["deltas"].clone()).expect("deltas");
         assert_eq!(deltas, vec![0, 0, 0]);

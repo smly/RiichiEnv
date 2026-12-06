@@ -28,7 +28,7 @@ class TestAbortiveDraw:
         assert env.done()
         assert any(e["reason"] == "sufuurenta" for e in env.mjai_log if e["type"] == "ryukyoku")
 
-    def test_suukansansen(self) -> None:
+    def test_suukansanra(self) -> None:
         scattered = [0, 4, 8, 36, 40, 44, 72, 76, 80, 112, 116, 120, 124]
 
         env = helper_setup_env(
@@ -48,4 +48,4 @@ class TestAbortiveDraw:
         env.step({p: Action(ActionType.DISCARD, tile=108)})
 
         assert env.done()
-        assert any(e["reason"] == "suukansansen" for e in env.mjai_log if e["type"] == "ryukyoku")
+        assert any(e["reason"] == "suukansanra" for e in env.mjai_log if e["type"] == "ryukyoku")

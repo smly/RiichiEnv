@@ -1,5 +1,6 @@
 use crate::action::{Action, ActionType};
 use crate::parser::tid_to_mjai;
+use crate::replay::mjai_replay::FOUR_KAN_DRAW;
 use serde_json::Value;
 
 use super::GameState3P;
@@ -40,11 +41,7 @@ impl GameState3P {
         // Kita declaration breaks first-turn status (invalidates Tenhou/Chiihou)
         self.is_first_turn = false;
 
-        // NOTE: Don't break ippatsu here (before chankan ron check).
-        // MjSoul awards ippatsu for ron on kita tiles, so the check below
-        // must use the pre-kita ippatsu state.  Ippatsu is broken later:
-        //  - in the "no ron" branch below (before rinshan draw), or
-        //  - when "all pass" resolves pending_kan (mod.rs).
+        // Preserve ippatsu through the ron decision, then clear it if kita survives.
 
         // Log kita event
         if !self.skip_mjai_logging {
@@ -55,14 +52,9 @@ impl GameState3P {
             self._push_mjai_event(Value::Object(ev));
         }
 
-        // Reveal any pending kan dora (e.g. from a prior kakan/daiminkan) before
-        // checking for ron on kita.  Kita acts like a discard for dora timing
-        // purposes, so the pending dora must be active when evaluating and
-        // scoring the ron.  Without this, a kakan→kita→ron sequence would
-        // miss the kakan dora in the scoring.
-        while self.wall.pending_kan_dora_count > 0 {
-            self.wall.pending_kan_dora_count -= 1;
-            self._reveal_kan_dora();
+        self.abort_on_unclaimed_kita = self.kita_can_abort(self.wall.pending_kan_dora_count == 0);
+        if !self.rule.kita_ron_precedes_pending_kan_dora {
+            self.reveal_pending_kan_doras();
         }
 
         // Check other players for chankan-style ron on kita
@@ -87,11 +79,7 @@ impl GameState3P {
             // Store kita as pending kan for resolution
             self.pending_kan = Some((pid, act.clone()));
         } else {
-            // No ron - break ippatsu for all players, then draw from rinshan
-            for p in &mut self.players {
-                p.ippatsu_cycle = false;
-            }
-            self.resolve_kita_rinshan(pid);
+            self.finish_unclaimed_kita(pid);
         }
     }
 
@@ -127,15 +115,29 @@ impl GameState3P {
         actions
     }
 
+    pub(crate) fn kita_can_abort(&self, no_pending_indicator: bool) -> bool {
+        self.rule.kita_after_fourth_kan_aborts
+            && no_pending_indicator
+            && self.abortive_draw_reason() == Some(FOUR_KAN_DRAW)
+    }
+
+    pub(super) fn finish_unclaimed_kita(&mut self, pid: u8) {
+        for player in &mut self.players {
+            player.ippatsu_cycle = false;
+        }
+        if std::mem::take(&mut self.abort_on_unclaimed_kita) {
+            self._trigger_ryukyoku(FOUR_KAN_DRAW);
+        } else {
+            self.resolve_kita_rinshan(pid);
+        }
+    }
+
     pub fn resolve_kita_rinshan(&mut self, pid: u8) {
         let p_idx = pid as usize;
 
         if self.wall.drawable_count > 0 {
             // Reveal any pending kan dora (e.g. from a prior kakan/daiminkan)
-            while self.wall.pending_kan_dora_count > 0 {
-                self.wall.pending_kan_dora_count -= 1;
-                self._reveal_kan_dora();
-            }
+            self.reveal_pending_kan_doras();
 
             // Draw from rinshan (dead wall front via remove(0)).
             let t = self
