@@ -1,6 +1,6 @@
 //! Regressions from comparing legal actions with Mahjong Soul's operation menus.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use riichienv_core::action::{Action, ActionType, Phase};
 use riichienv_core::rule::GameRule;
@@ -190,6 +190,20 @@ fn reported_position(rule: GameRule) -> GameState3P {
     state
 }
 
+fn replay_mjai(live: &GameState3P) -> GameState3P {
+    let mut replay = GameState3P::new(3, true, None, 0, live.rule);
+    replay.validate_actions = true;
+    for event in &live.mjai_log {
+        replay.apply_mjai_event(serde_json::from_str(event).unwrap());
+        assert!(
+            replay.last_error.is_none(),
+            "{event}: {:?}",
+            replay.last_error
+        );
+    }
+    replay
+}
+
 #[test]
 fn no_yaku_kita_wait_blocks_later_same_turn_ron() {
     for rule in rules() {
@@ -205,8 +219,16 @@ fn no_yaku_kita_wait_blocks_later_same_turn_ron() {
         );
         discard(&mut state, 0, 0); // Dealer's 1m.
         discard(&mut state, 1, 29); // South's West.
-        assert!(offered(&state, 2, ActionType::Ron).is_empty());
-        assert!(!offered(&state, 2, ActionType::Pon).is_empty());
+        // In the recorded hand West can pon or pass on South's discard.
+        let replay = replay_mjai(&state);
+        for state in [&state, &replay] {
+            let actions: HashSet<_> = state
+                ._get_legal_actions_internal(2)
+                .into_iter()
+                .map(|a| a.action_type)
+                .collect();
+            assert_eq!(actions, HashSet::from([ActionType::Pon, ActionType::Pass]));
+        }
     }
 }
 
@@ -222,9 +244,12 @@ fn temporary_kita_furiten_clears_after_the_players_turn() {
         assert_eq!(state.current_player, 2);
         let drawn = state.drawn_tile.unwrap();
         discard(&mut state, 2, drawn / 4);
-        assert!(!state.players[2].missed_agari_doujun);
-        let (claims, _) = state._get_claim_actions_for_player(2, 1, 116);
-        assert!(claims.iter().any(|a| a.action_type == ActionType::Ron));
+        let replay = replay_mjai(&state);
+        for state in [&state, &replay] {
+            assert!(!state.players[2].missed_agari_doujun);
+            let (claims, _) = state._get_claim_actions_for_player(2, 1, 116);
+            assert!(claims.iter().any(|a| a.action_type == ActionType::Ron));
+        }
     }
 }
 
