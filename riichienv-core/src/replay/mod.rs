@@ -130,6 +130,13 @@ fn nine_terminals_action(seat: usize, players: usize) -> PyResult<(u8, EnvAction
     ))
 }
 
+#[cfg(feature = "python")]
+fn next_response_action(following: &[Action]) -> Option<&Action> {
+    following
+        .iter()
+        .find(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)))
+}
+
 /// A replacement draw or a four-kan abort after kita confirms all passes. An unfinished log leaves the response unknown.
 #[cfg(feature = "python")]
 fn kan_response(
@@ -137,10 +144,7 @@ fn kan_response(
     declarer: usize,
     kita_can_abort: bool,
 ) -> Option<&[HuleData]> {
-    match following
-        .iter()
-        .find(|a| !matches!(a, Action::Dora { .. } | Action::Other(_)))?
-    {
+    match next_response_action(following)? {
         Action::Hule { hules } => Some(hules),
         Action::DealTile { seat, .. } if *seat == declarer => Some(&[]),
         // Tenhou sanma can end with kita directly followed by four-kan abort.
@@ -242,8 +246,8 @@ pub struct KyokuStepIterator {
     /// Observations of the players who ron an ankan, taken before the ankan
     /// is applied, as in live play.
     pending_ron_obs: Vec<(u8, crate::observation::Observation)>,
-    /// RON steps of the second and later winners of a multiple ron, in
-    /// reverse order.
+    /// Queued ron decisions in reverse order, including all three claims
+    /// when the hand ends in a triple-ron draw.
     pending_ron_steps: Vec<(u8, crate::observation::Observation, EnvAction)>,
     /// Dora reveals logged before the discard that reveals them.
     deferred_doras: Vec<u8>,
@@ -273,11 +277,54 @@ pub struct KyokuStepIterator3P {
 
 #[cfg(feature = "python")]
 impl KyokuStepIterator {
-    /// After a discard is applied, check which other players could have
-    /// claimed (chi/pon/ron) but didn't. For each such player, generate a
-    /// pass observation so that "none" actions appear in the training data.
-    fn _collect_pass_observations(&mut self, discarder: u8, tile: u8, claimers: &[u8]) {
+    /// A triple-ron draw records all three responses in a single LiuJu.
+    /// Capture each decision while the discard or robbable kan is still visible.
+    fn _queue_triple_ron(
+        &mut self,
+        declarer: u8,
+        tile: u8,
+        draw: &Action,
+    ) -> crate::errors::RiichiResult<()> {
+        let mut steps = Vec::with_capacity(3);
+        for distance in (1..4).rev() {
+            let seat = (declarer + distance) % 4;
+            let mut ron = logged_win(seat, false, None, Some((declarer, tile)));
+            // A closed kan can be robbed before it is applied to the state.
+            let saved = self.state.last_discard.replace((declarer, tile));
+            let obs = self._claim_observation(seat, &mut ron, draw);
+            self.state.last_discard = saved;
+            steps.push((seat, obs?, ron));
+        }
+        self.pending_ron_steps = steps;
+        Ok(())
+    }
+
+    /// A discard can be followed by explicit claims, implicit passes, or a
+    /// single draw event recording all three ron claims.
+    fn _collect_discard_responses(
+        &mut self,
+        discarder: u8,
+        tile: u8,
+        following: &[Action],
+    ) -> crate::errors::RiichiResult<()> {
         use crate::state::legal_actions::GameStateLegalActions;
+        let claimers: Vec<u8> = match next_response_action(following) {
+            Some(
+                draw @ Action::LiuJu {
+                    lj_type: TRIPLE_RON_LIUJU,
+                    ..
+                },
+            ) => {
+                return self._queue_triple_ron(discarder, tile, draw);
+            }
+            Some(Action::ChiPengGang { seat, .. }) => vec![*seat as u8],
+            Some(Action::Hule { hules }) => hules
+                .iter()
+                .filter(|h| !h.zimo)
+                .map(|h| h.seat as u8)
+                .collect(),
+            _ => Vec::new(),
+        };
         let np = self.state.players.len() as u8;
 
         for i in 0..np {
@@ -329,6 +376,7 @@ impl KyokuStepIterator {
                 }
             }
         }
+        Ok(())
     }
 
     /// Observation for a call or ron taken in the log. When it responds to
@@ -360,39 +408,29 @@ impl KyokuStepIterator {
         obs
     }
 
-    /// Peek at the next log action to determine if someone claimed.
-    /// Returns all claimer seats (handles double/triple ron).
-    fn _peek_next_claimers(&self) -> Vec<u8> {
-        if self.idx >= self.actions.len() {
-            return Vec::new();
-        }
-        match &self.actions[self.idx] {
-            Action::ChiPengGang { seat, .. } => vec![*seat as u8],
-            Action::Hule { hules } => hules
-                .iter()
-                .filter(|h| !h.zimo)
-                .map(|h| h.seat as u8)
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-    /// Queue a pass observation for every player who could have ronned a kan
-    /// (or kita) declaration but didn't, and set the furiten that passing on
-    /// a win causes. `next_idx` is the first log action after the declaration.
+    /// Capture responses to a robbable kan, including furiten for a missed ron.
     ///
     /// Live play opens the window before an ankan is applied, so only for
     /// ankan the winner's observation is also saved here (`keep_winner_obs`).
-    fn _collect_kan_pass_observations(
+    fn _collect_kan_responses(
         &mut self,
         declarer: u8,
         tile: u8,
         ronners: &[u8],
-        next_idx: usize,
+        following: &[Action],
         keep_winner_obs: bool,
-    ) {
-        let Some(winners) = kan_response(&self.actions[next_idx..], declarer as usize, false)
-        else {
-            return;
+    ) -> crate::errors::RiichiResult<()> {
+        if let Some(
+            draw @ Action::LiuJu {
+                lj_type: TRIPLE_RON_LIUJU,
+                ..
+            },
+        ) = next_response_action(following)
+        {
+            return self._queue_triple_ron(declarer, tile, draw);
+        }
+        let Some(winners) = kan_response(following, declarer as usize, false) else {
+            return Ok(());
         };
 
         for &i in ronners {
@@ -437,6 +475,7 @@ impl KyokuStepIterator {
                 self.state.players[iu].missed_agari_riichi = true;
             }
         }
+        Ok(())
     }
 
     /// Apply consecutive explicit dora reveals at the current log position.
@@ -524,8 +563,8 @@ impl KyokuStepIterator {
                 if action.action_type == ActionType::Discard
                     && let Some(dtile) = discard_tile_for_pass
                 {
-                    let claimers = slf._peek_next_claimers();
-                    slf._collect_pass_observations(discarder_for_pass, dtile, &claimers);
+                    let following = &actions[slf.idx..];
+                    slf._collect_discard_responses(discarder_for_pass, dtile, following)?;
                 }
 
                 if let Some(target) = slf.filter_seat {
@@ -658,8 +697,8 @@ impl KyokuStepIterator {
 
                         // Collect pass observations for players who could
                         // have claimed this discard but didn't.
-                        let claimers = slf._peek_next_claimers();
-                        slf._collect_pass_observations(pid, discard_tile, &claimers);
+                        let following = &actions[slf.idx..];
+                        slf._collect_discard_responses(pid, discard_tile, following)?;
 
                         if let Some(target) = slf.filter_seat {
                             if pid == target {
@@ -760,8 +799,8 @@ impl KyokuStepIterator {
                     let is_ankan = atype == crate::action::ActionType::Ankan;
                     if is_ankan && let Some(ron_tile) = env_action.tile {
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, true);
-                        let next_idx = slf.idx + 1;
-                        slf._collect_kan_pass_observations(pid, ron_tile, &ronners, next_idx, true);
+                        let following = &actions[slf.idx + 1..];
+                        slf._collect_kan_responses(pid, ron_tile, &ronners, following, true)?;
                     }
 
                     slf.state.apply_log_action(action);
@@ -772,10 +811,8 @@ impl KyokuStepIterator {
                             slf._apply_following_doras();
                         }
                         let ronners = slf.state._kan_ron_candidates(pid, ron_tile, false);
-                        let next_idx = slf.idx;
-                        slf._collect_kan_pass_observations(
-                            pid, ron_tile, &ronners, next_idx, false,
-                        );
+                        let following = &actions[slf.idx..];
+                        slf._collect_kan_responses(pid, ron_tile, &ronners, following, false)?;
                     }
 
                     if let Some(target) = slf.filter_seat {

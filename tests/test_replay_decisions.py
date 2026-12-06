@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from riichienv import ActionType, GameRule, MjaiReplay, MjSoulReplay, RiichiEnv
-from riichienv.convert import mjai_to_mpsz, mjai_to_mpsz_list
+from riichienv.convert import mjai_to_mpsz, mjai_to_mpsz_list, tid_to_mjai
 
 
 def read_hand(tmp_path, events, preset="tenhou"):
@@ -268,3 +268,48 @@ def test_triple_ron_cancels_only_the_unaccepted_riichi(tmp_path):
     scores = start["scores"].copy()
     scores[0] -= 1000
     assert hand.end_scores == scores
+
+
+@pytest.mark.parametrize(
+    ("preset", "fixture", "outcome", "scores", "tile"),
+    [
+        # Replay evidence: Tenhou 2012032602gm-00a9-0000-7593d6dd, South 2, 0 honba.
+        # Seat 0 declares riichi on the losing discard; the deposit is never accepted.
+        ("tenhou", "tenhou_sanchaho_riichi", "LiuJu", [20700, 36500, 21100, 21700], "8m"),
+        # Tenhou 2012072600gm-00a9-0000-fb8e03bb, East 1, 1 honba. Seat 3 discards.
+        ("tenhou", "tenhou_sanchaho", "LiuJu", [38000, 24000, 13000, 24000], "6s"),
+        # Mahjong Soul 251216-ff625e84-33b6-42a2-b738-65b766809d1e, East 1, 0 honba.
+        ("mjsoul", "mjsoul_triple_ron", "Hule", [22000, 26000, 26000, 26000], "3s"),
+    ],
+)
+def test_triple_ron_replays_all_three_responses(preset, fixture, outcome, scores, tile):
+    path = Path(__file__).parent / "data" / f"{fixture}.jsonl"
+    (hand,) = MjaiReplay.from_jsonl(str(path), rule=preset).take_kyokus()
+    last = hand.events()[-1]
+    assert last["name"] == outcome
+    if outcome == "LiuJu":
+        assert last["data"]["type"] == 5
+    assert hand.end_scores == scores
+
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    discard = max(i for i, event in enumerate(events) if event["type"] == "dahai")
+    rule = getattr(GameRule, f"default_{preset}")()
+    env = RiichiEnv("4p-red-single", rule=rule, validate_actions=True)
+    for event in events[: discard + 1]:
+        env.apply_event(event)
+        assert env.last_error is None
+
+    steps = list(hand.steps(skip_single_action=False))
+    last_discard = max(i for i, (_, _, act) in enumerate(steps) if act.action_type == ActionType.DISCARD)
+    replies = steps[last_discard + 1 :]
+    target = events[discard]["actor"]
+    assert [(seat, a.action_type) for seat, _, a in replies] == [((target + n) % 4, ActionType.RON) for n in (1, 2, 3)]
+    for seat, obs, action in replies:
+        assert json.loads(action.to_mjai()) == {"type": "hora", "actor": seat, "target": target}
+        assert tid_to_mjai(action.tile) == tile
+        assert action.to_dict() in [a.to_dict() for a in obs.legal_actions()]
+        assert {a.to_mjai() for a in obs.legal_actions()} == {
+            a.to_mjai() for a in env.get_observation(seat).legal_actions()
+        }
+        _, filtered = list(hand.steps(seat))[-1]
+        assert filtered.to_dict() == action.to_dict()
