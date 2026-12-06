@@ -256,6 +256,7 @@ class Observation:
     """
 
     events: list[Any]
+    dora_indicators: list[int]
     hand: list[int]
     player_id: int
     prev_events_size: int
@@ -730,8 +731,9 @@ class Observation3P:
     def __init__(self, *args: Any, **kwargs: Any): ...
 
 class Kyoku:
-    events: list[dict]
+    doras: list[int]
     rule: GameRule
+    def events(self) -> list[dict[str, Any]]: ...
     def grp_features(self) -> dict[str, Any]: ...
     def take_win_result_contexts(self) -> WinResultContextIterator: ...
     def take_grp_features(self) -> dict[str, Any]: ...
@@ -841,6 +843,7 @@ class RiichiEnv:
     ) -> dict[int, Observation]: ...
     def step(self, actions: dict[int, Action | Action3P]) -> dict[int, Observation]: ...
     def done(self) -> bool: ...
+    def get_observation(self, player_id: int) -> Observation | Observation3P: ...
     def get_observations(self, players: list[int] | None = None) -> dict[int, Observation]: ...
     def get_obs_py(self, player_id: int) -> Observation: ...
     def _check_midway_draws(self) -> Any: ...
@@ -859,12 +862,12 @@ class RiichiEnv:
         For online inference, prefer ``observe_event()``.
         """
         ...
-    def observe_event(self, event: dict[str, Any], player_id: int) -> Observation | None:
+    def observe_event(self, event: dict[str, Any], player_id: int) -> Observation | Observation3P | None:
         """Apply an MJAI event and return an Observation if *player_id* needs to act.
 
-        Returns ``None`` for events that never require decisions
-        (start_game, start_kyoku, dora, hora, ryukyoku, etc.) and when
-        the tracked player has no legal actions after the event.
+        If a previous kan indicator is pending when kakan or kita is declared,
+        Tenhou offers ron on the declaration and Mahjong Soul on the following
+        ``dora`` event. Other ``dora`` events return ``None``.
 
         This is the recommended API for online inference: feed events
         one at a time and act whenever a non-None observation is returned.

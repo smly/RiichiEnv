@@ -635,7 +635,12 @@ impl MjaiReplay {
                     doras: None,
                 });
             }
-            MjaiEvent::Ryukyoku { delta, scores, .. } => {
+            MjaiEvent::Ryukyoku {
+                reason,
+                delta,
+                scores,
+                ..
+            } => {
                 if let Some(s) = scores {
                     builder.end_scores = s;
                 } else if let Some(d) = delta {
@@ -646,7 +651,16 @@ impl MjaiReplay {
                         }
                     }
                 }
-                builder.actions.push(Action::NoTile);
+                let draw = if reason.as_deref().map(canonical_draw_reason) == Some(FOUR_KAN_DRAW) {
+                    Action::LiuJu {
+                        lj_type: super::FOUR_KAN_LIUJU,
+                        seat: 0,
+                        tiles: vec![],
+                    }
+                } else {
+                    Action::NoTile
+                };
+                builder.actions.push(draw);
             }
             _ => {}
         }

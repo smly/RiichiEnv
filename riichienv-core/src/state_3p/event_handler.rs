@@ -34,7 +34,17 @@ impl GameState3PEventHandler for GameState3P {
         if effect == Effect::Refresh {
             self.pass_open_decision_points();
         }
+        let indicators_due = decision_point::DeferredRon::indicators_due(
+            &event,
+            &self.rule,
+            || self.kan_counts().iter().sum(),
+            self.wall.dora_indicators.len(),
+        );
+        let dora = matches!(event, MjaiEvent::Dora { .. });
         self.update_from_mjai_event(event);
+        let effect =
+            self.deferred_ron
+                .update(effect, dora, indicators_due, &mut self.active_players);
         match effect {
             Effect::Clear => self.decision_points = Default::default(),
             Effect::Keep => {

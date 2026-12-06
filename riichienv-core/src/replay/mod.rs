@@ -96,7 +96,11 @@ impl Action {
     }
 }
 
-/// A replacement draw or abortive draw confirms all passes. An unfinished log leaves the response unknown.
+// Mahjong Soul RecordLiuJu type 3 denotes a four-kan abortive draw.
+#[cfg(feature = "python")]
+const FOUR_KAN_LIUJU: u8 = 3;
+
+/// A replacement draw or a four-kan abort after kita confirms all passes. An unfinished log leaves the response unknown.
 #[cfg(feature = "python")]
 fn kan_response(
     following: &[Action],
@@ -110,7 +114,10 @@ fn kan_response(
         Action::Hule { hules } => Some(hules),
         Action::DealTile { seat, .. } if *seat == declarer => Some(&[]),
         // Tenhou sanma can end with kita directly followed by four-kan abort.
-        Action::NoTile | Action::LiuJu { .. } if kita_can_abort => Some(&[]),
+        Action::LiuJu {
+            lj_type: FOUR_KAN_LIUJU,
+            ..
+        } if kita_can_abort => Some(&[]),
         _ => None,
     }
 }
@@ -139,6 +146,26 @@ fn logged_call(seat: usize, meld: MeldType, tiles: &[u8], froms: &[usize]) -> En
     let mut consumed = tiles.to_vec();
     let tile = (called < consumed.len()).then(|| consumed.remove(called));
     EnvAction::new(action_type, tile, consumed, Some(seat as u8))
+}
+
+#[cfg(feature = "python")]
+fn logged_win(
+    seat: u8,
+    is_tsumo: bool,
+    drawn_tile: Option<u8>,
+    last_discard: Option<(u8, u8)>,
+) -> EnvAction {
+    if is_tsumo {
+        return EnvAction::new(ActionType::Tsumo, drawn_tile, vec![], Some(seat)).with_target(seat);
+    }
+    let mut ron = EnvAction::new(
+        ActionType::Ron,
+        last_discard.map(|(_, tile)| tile),
+        vec![],
+        Some(seat),
+    );
+    ron.target = last_discard.map(|(declarer, _)| declarer);
+    ron
 }
 
 /// Actions store consumed tiles in sorted order. Logs distinguish red fives
@@ -737,12 +764,8 @@ impl KyokuStepIterator {
                         let pid = hule.seat as u8;
                         // A win by anyone but the player in turn is a ron.
                         let is_tsumo = hule.zimo && pid == slf.state.current_player;
-                        let (atype, tile) = if is_tsumo {
-                            (ActionType::Tsumo, slf.state.drawn_tile)
-                        } else {
-                            (ActionType::Ron, slf.state.last_discard.map(|(_, t)| t))
-                        };
-                        let mut env_action = EnvAction::new(atype, tile, Vec::new(), None);
+                        let mut env_action =
+                            logged_win(pid, is_tsumo, slf.state.drawn_tile, slf.state.last_discard);
                         let obs = match stashed.iter().position(|(seat, _)| *seat == pid) {
                             Some(i) => stashed.swap_remove(i).1,
                             None => slf._claim_observation(pid, &mut env_action, action)?,
@@ -1386,12 +1409,8 @@ impl KyokuStepIterator3P {
                         let pid = hule.seat as u8;
                         // A win by anyone but the player in turn is a ron.
                         let is_tsumo = hule.zimo && pid == slf.state.current_player;
-                        let (atype, tile) = if is_tsumo {
-                            (ActionType::Tsumo, slf.state.drawn_tile)
-                        } else {
-                            (ActionType::Ron, slf.state.last_discard.map(|(_, t)| t))
-                        };
-                        let mut env_action = EnvAction::new(atype, tile, Vec::new(), None);
+                        let mut env_action =
+                            logged_win(pid, is_tsumo, slf.state.drawn_tile, slf.state.last_discard);
                         let obs = match stashed.iter().position(|(seat, _)| *seat == pid) {
                             Some(i) => stashed.swap_remove(i).1,
                             None => slf._claim_observation(pid, &mut env_action, action)?,
@@ -1757,6 +1776,11 @@ impl LogKyoku {
             )?;
 
             nr_data.set_item(format!("tiles{}", i), hand_list)?;
+        }
+
+        // The Mahjong Soul NewRound schema has a fourth hand slot even in sanma.
+        if self.hands.len() == 3 {
+            nr_data.set_item("tiles3", PyList::empty(py))?;
         }
 
         nr_data.set_item("chang", self.chang)?;

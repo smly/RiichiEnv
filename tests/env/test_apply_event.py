@@ -1105,6 +1105,75 @@ def _scripted_policy(caller: int, call_types: set, ronner: int | tuple, ron_on_o
     return policy
 
 
+def _play_four_kans_then_kita(preset, response, take_tsumo=False):
+    hands = [
+        ["1p"] * 4 + ["2p"] * 4 + ["3s", "4s", "5s", "6s", "7s"],
+        ["3p"] * 4 + ["4p"] * 4 + ["1s", "2s", "3s", "5p", "6p"],
+        ["7p", "8p", "9p", "7s", "8s", "9s", "5z", "5z", "5z", "6z", "6z", "6z", "4z"],
+    ]
+    # The first two seats each declare two closed kans. The fourth
+    # replacement is North, and P2 can ron it for white and green.
+    # If P2 passes and P1 draws again, the replacement 1m completes P1's pair.
+    wall = _build_wall(hands, ["9m", "1m"], ["9m", "9m", "9m", "1m", "4z", "7p", "6p", "5p"], "2z")
+    env = RiichiEnv("3p-red-single", rule=getattr(GameRule, f"default_{preset}")())
+    fallback = _scripted_policy(caller=-1, call_types=set(), ronner=-1, ron_on_offer=0)
+
+    def policy(env, pid, legal):
+        for action in legal:
+            if action.action_type in (ActionType.ANKAN, ActionType.KITA):
+                return action
+        if pid == 2 and any(a.action_type == ActionType.RON for a in legal):
+            return next(a for a in legal if a.action_type == response)
+        if pid == 1 and take_tsumo and any(a.action_type == ActionType.TSUMO for a in legal):
+            return next(a for a in legal if a.action_type == ActionType.TSUMO)
+        return fallback(env, pid, legal)
+
+    return _play_live(env, wall, policy)
+
+
+def _assert_ron_offer(log, declaration_index, preset, seat, visible, *, pending=True):
+    declaration = log[declaration_index]
+    players = len(next(e["scores"] for e in log if e["type"] == "start_kyoku"))
+    rule = getattr(GameRule, f"default_{preset}")()
+    env = RiichiEnv(f"{players}p-red-single", rule=rule, validate_actions=True)
+    for event in log[:declaration_index]:
+        env.apply_event(event)
+
+    obs = env.observe_event(declaration, seat)
+    if pending and preset == "mjsoul":
+        assert obs is None
+        assert env._get_legal_actions(seat) == []
+        reveal = log[declaration_index + 1]
+        assert reveal["type"] == "dora"
+        obs = env.observe_event(reveal, seat)
+        assert obs is not None
+        assert [json.loads(e)["type"] for e in obs.new_events()][-2:] == [declaration["type"], "dora"]
+
+    assert obs is not None
+    assert len(obs.dora_indicators) == visible
+    (ron,) = [act for act in obs.legal_actions() if act.action_type == ActionType.RON]
+    expected = {"type": "hora", "actor": seat, "target": declaration["actor"]}
+    assert json.loads(ron.to_mjai()) == expected
+
+    following = log[declaration_index + 1 :]
+    if pending and preset == "tenhou" and following[0]["type"] == "dora":
+        # A Tenhou player who already passed gets no second offer on the reveal.
+        assert env.observe_event(following[0], seat) is None
+    if following[0]["type"] == "dora":
+        following = following[1:]
+    if following[0]["type"] == "hora" and following[0]["actor"] == seat:
+        env.apply_event(following[0])
+        assert env.last_error is None
+        (kyoku,) = _replay_kyokus(log, preset)
+        (replay_obs, action) = next(
+            (o, a) for o, a in kyoku.steps(seat=seat, skip_single_action=False) if a.action_type == ActionType.RON
+        )
+        assert json.loads(action.to_mjai()) == expected
+        assert [json.loads(a.to_mjai()) for a in replay_obs.legal_actions() if a.action_type == ActionType.RON] == [
+            expected
+        ]
+
+
 class TestReplayMatchesLivePlay:
     """Replaying a live game's mjai log must reproduce every live decision."""
 
@@ -1206,6 +1275,7 @@ class TestReplayMatchesLivePlay:
         types = [e["type"] for e in log]
         kans = [i for i, event in enumerate(types) if event in ("daiminkan", "kakan")]
         assert [types[i] for i in kans] == [prior_kan, "kakan"]
+        _assert_ron_offer(log, kans[-1], preset, 2, visible)
         tail = types[kans[-1] + 1 :]
         if response == ActionType.RON:
             expected = ["hora"] if preset == "tenhou" else ["dora", "hora"]
@@ -1254,6 +1324,7 @@ class TestReplayMatchesLivePlay:
         types = [e["type"] for e in log]
         i = types.index("kita")
         assert types[i - 2 : i] == [prior_kan, "tsumo"]
+        _assert_ron_offer(log, i, preset, 2, 1 if preset == "tenhou" else 2)
         after_kita = types[i + 1 :]
         if take_ron:
             expected = ["hora"] if preset == "tenhou" else ["dora", "hora"]
@@ -1309,32 +1380,11 @@ class TestReplayMatchesLivePlay:
         # 2024010301gm-00b9-0000-8542f222 (East 3, 0 honba) end in kan4 immediately after kita.
         # Mahjong Soul 240228-5bd99395-75ef-4e07-b575-8677f9af06a7 (South 1, 0 honba) ends in kan4 after discard.
         # Mahjong Soul 240410-964dbeb4-fb36-4818-8dbc-93d7dde173d7 (East 3, 2 honba) ends with a replacement win.
-        hands = [
-            ["1p"] * 4 + ["2p"] * 4 + ["3s", "4s", "5s", "6s", "7s"],
-            ["3p"] * 4 + ["4p"] * 4 + ["1s", "2s", "3s", "5p", "6p"],
-            ["7p", "8p", "9p", "7s", "8s", "9s", "5z", "5z", "5z", "6z", "6z", "6z", "4z"],
-        ]
-        # The first two seats each declare two closed kans. The fourth
-        # replacement is North, and P2 can ron it for white and green.
-        # If P2 passes and P1 draws again, the replacement 1m completes P1's pair.
-        wall = _build_wall(hands, ["9m", "1m"], ["9m", "9m", "9m", "1m", "4z", "7p", "6p", "5p"], "2z")
-        env = RiichiEnv("3p-red-single", rule=getattr(GameRule, f"default_{preset}")())
-        fallback = _scripted_policy(caller=-1, call_types=set(), ronner=-1, ron_on_offer=0)
-
-        def policy(env, pid, legal):
-            for action in legal:
-                if action.action_type in (ActionType.ANKAN, ActionType.KITA):
-                    return action
-            if pid == 2 and any(a.action_type == ActionType.RON for a in legal):
-                return next(a for a in legal if a.action_type == response)
-            if pid == 1 and take_tsumo and any(a.action_type == ActionType.TSUMO for a in legal):
-                return next(a for a in legal if a.action_type == ActionType.TSUMO)
-            return fallback(env, pid, legal)
-
-        live, log = _play_live(env, wall, policy)
+        live, log = _play_four_kans_then_kita(preset, response, take_tsumo)
         types = [e["type"] for e in log]
         assert types.count("ankan") == 4
         i = types.index("kita") + 1
+        _assert_ron_offer(log, i - 1, preset, 2, 5, pending=False)
         if response == ActionType.RON:
             assert types[i] == "hora"
             assert (log[i]["actor"], log[i]["target"]) == (2, 1)
@@ -1349,6 +1399,27 @@ class TestReplayMatchesLivePlay:
             assert log[i + 2]["reason"] == "suukansanra"
         assert live[2][-1][0] == response
         assert _replay_decisions(log, preset) == live
+
+    def test_only_four_kan_abort_confirms_a_pass_on_kita(self):
+        # Tenhou 2024010301gm-00b9-0000-8542f222 ends in kan4 immediately after kita.
+        _, log = _play_four_kans_then_kita("tenhou", ActionType.PASS)
+        i = next(i for i, event in enumerate(log) if event["type"] == "ryukyoku")
+        for reason in ("suukansanra", "suukansansen", "Error: Illegal Action by Player 2", "fanpai", None):
+            terminal = {k: v for k, v in log[i].items() if k != "reason"}
+            if reason is not None:
+                terminal["reason"] = reason
+            (kyoku,) = _replay_kyokus([*log[:i], terminal, *log[i + 1 :]], "tenhou")
+            steps = list(kyoku.steps(seat=None, skip_single_action=False))
+            kita = next(j for j, (_, _, action) in enumerate(steps) if action.action_type == ActionType.KITA)
+            responses = [(pid, action.action_type) for pid, _, action in steps[kita + 1 :]]
+            if reason in ("suukansanra", "suukansansen"):
+                assert responses == [(2, ActionType.PASS)]
+                events = kyoku.events()
+                assert (events[-1]["name"], events[-1]["data"]["type"]) == ("LiuJu", 3)
+                (restored,) = MjSoulReplay.from_dict({"data": [events]}).take_kyokus()
+                assert restored.grp_features()["end_scores"] == kyoku.grp_features()["end_scores"]
+            else:
+                assert responses == []
 
     @pytest.mark.parametrize("preset", ["tenhou", "mjsoul"])
     def test_kita_after_four_kans_by_one_player_allows_tsumo(self, preset):

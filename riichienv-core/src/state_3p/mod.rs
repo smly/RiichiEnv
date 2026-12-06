@@ -83,6 +83,7 @@ pub struct GameState3P {
     /// Empty when the seat has no decision to make. Without `validate_actions` only the
     /// offers to claim or rob a tile are kept, since passing a ron is furiten.
     pub decision_points: [Vec<Action>; NP],
+    deferred_ron: crate::decision_point::DeferredRon,
 
     pub riichi_sutehais: [Option<u8>; NP],
     pub last_tedashis: [Option<u8>; NP],
@@ -146,6 +147,7 @@ impl GameState3P {
             validate_actions: false,
             known_hands: [true; NP],
             decision_points: Default::default(),
+            deferred_ron: Default::default(),
             riichi_sutehais: [None; NP],
             last_tedashis: [None; NP],
         };
@@ -1598,6 +1600,7 @@ impl GameState3P {
         // A self-played round sees every hand; event mode sets these per round.
         self.known_hands = [true; NP];
         self.decision_points = Default::default();
+        self.deferred_ron = Default::default();
         self.oya = oya;
         self.kyoku_idx = oya;
         self.current_player = oya;
