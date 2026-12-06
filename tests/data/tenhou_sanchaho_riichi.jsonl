@@ -111,5 +111,5 @@
 {"type":"tsumo","actor":0,"pai":"9m"}
 {"type":"reach","actor":0}
 {"type":"dahai","actor":0,"pai":"8m","tsumogiri":false}
-{"type":"ryukyoku","reason":"sanchaho","scores":[20700,36500,21100,21700]}
+{"type":"ryukyoku","reason":"sanchaho","deltas":[0,0,0,0]}
 {"type":"end_kyoku"}
