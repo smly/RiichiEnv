@@ -808,9 +808,11 @@ impl RiichiEnv {
     /// This resets the entire game to its initial state: scores return to their
     /// starting values, oya/round_wind/honba/kyotaku default to 0 when omitted,
     /// and logs from the previous game are cleared. A new game is then started,
-    /// emitting a fresh `start_game` event into the log. All parameters are
-    /// optional — when omitted they default to the initial game state
-    /// (NOT the previous round's values).
+    /// emitting a fresh `start_game` event into the log.
+    ///
+    /// An explicit seed restarts the wall sequence at the first deal of a
+    /// newly constructed environment with that seed. Omitting the seed continues
+    /// the current sequence. Supplying a wall skips the shuffle for this deal.
     ///
     /// To re-initialize a single round within an ongoing game (e.g. for
     /// replay validation), pass explicit values for every parameter.
@@ -850,8 +852,10 @@ impl RiichiEnv {
         };
 
         with_variant_mut!(self, |s| {
-            if let Some(sd) = seed {
-                s.seed = Some(sd);
+            if let Some(seed) = seed {
+                s.seed = Some(seed);
+                s.wall.seed = Some(seed);
+                s.wall.hand_index = 0;
             }
             s.reset();
             s._initialize_round(

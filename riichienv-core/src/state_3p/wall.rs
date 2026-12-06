@@ -1,7 +1,7 @@
 use rand::prelude::*;
-use rand::rngs::StdRng;
 use sha2::{Digest, Sha256};
 
+use crate::state::wall::hand_rng;
 use crate::types::{TILES_4P, is_sanma_excluded_tile};
 
 /// # 3P dead wall layout (9 stacks = 18 tiles)
@@ -78,14 +78,8 @@ impl WallState3P {
             .filter(|&t| !is_sanma_excluded_tile(t))
             .collect();
 
-        let mut rng = if let Some(episode_seed) = self.seed {
-            let hand_seed = splitmix64(episode_seed.wrapping_add(self.hand_index));
-            self.hand_index = self.hand_index.wrapping_add(1);
-            StdRng::seed_from_u64(hand_seed)
-        } else {
-            self.hand_index = self.hand_index.wrapping_add(1);
-            StdRng::from_rng(&mut rand::rng())
-        };
+        let mut rng = hand_rng(self.seed, self.hand_index);
+        self.hand_index = self.hand_index.wrapping_add(1);
 
         w.shuffle(&mut rng);
         self.salt = format!("{:016x}", rng.next_u64());
@@ -155,13 +149,6 @@ impl WallState3P {
         self.pending_kan_dora_count = 0;
         self.drawable_count = 0;
     }
-}
-
-fn splitmix64(x: u64) -> u64 {
-    let mut z = x.wrapping_add(0x9E3779B97F4A7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-    z ^ (z >> 31)
 }
 
 #[cfg(test)]
