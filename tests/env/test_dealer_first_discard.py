@@ -9,7 +9,7 @@ import pytest
 from riichienv import Action, ActionType, GameRule, Observation, Observation3P, Phase, RiichiEnv
 
 
-def setup_env(players, dealer, preset, drawn=53, opening=None, rule=None):
+def make_wall(players, drawn=53, opening=None):
     hand = [36, 37, 38, 44, 45, 46, 52, 53, 54, 60, 61, 62, 108, 109]
     if opening == ActionType.ANKAN:
         hand[12] = 39
@@ -27,6 +27,11 @@ def setup_env(players, dealer, preset, drawn=53, opening=None, rule=None):
     tail = 8 if players == 3 else 4
     wall = deal + [h[12] for h in hands] + [drawn] + pool[:-tail] + [48] + pool[-tail:]
     assert sorted(wall) == tiles
+    return wall, hand
+
+
+def setup_env(players, dealer, preset, drawn=53, opening=None, rule=None):
+    wall, hand = make_wall(players, drawn, opening)
     rule = rule if rule is not None else getattr(GameRule, f"default_{preset}")()
     env = RiichiEnv(f"{players}p-red-single", seed=42, rule=rule)
     observations = env.reset(wall=wall, oya=dealer)
@@ -104,7 +109,8 @@ def test_later_draws_remain_tsumogiri(players, preset):
         discard(env, actor, tile)
         check_history(env, players, actor, tile, False, 44 if actor == 0 else None)
         pass_responses(env)
-    env.reset(oya=0)
+    wall, _ = make_wall(players)
+    env.reset(oya=0, wall=wall)
     tile = env.drawn_tile
     discard(env, 0, tile)
     tedashi = preset == "mjsoul"

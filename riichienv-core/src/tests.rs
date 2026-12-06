@@ -153,8 +153,8 @@ mod unit_tests {
 
     #[test]
     fn test_seeded_shuffle_changes_between_rounds() {
-        let mut state = create_test_state(2);
-        state.seed = Some(42);
+        let mut state =
+            crate::state::GameState::new(2, false, Some(42), 0, crate::rule::GameRule::default());
 
         state._initialize_next_round(true, false);
         let digest1 = state.wall.wall_digest.clone();

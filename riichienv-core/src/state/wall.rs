@@ -35,14 +35,8 @@ impl WallState {
 
     pub fn shuffle(&mut self) {
         let mut w: Vec<u8> = (0..TILES_4P as u8).collect();
-        let mut rng = if let Some(episode_seed) = self.seed {
-            let hand_seed = splitmix64(episode_seed.wrapping_add(self.hand_index));
-            self.hand_index = self.hand_index.wrapping_add(1);
-            StdRng::seed_from_u64(hand_seed)
-        } else {
-            self.hand_index = self.hand_index.wrapping_add(1);
-            StdRng::from_rng(&mut rand::rng())
-        };
+        let mut rng = hand_rng(self.seed, self.hand_index);
+        self.hand_index = self.hand_index.wrapping_add(1);
 
         w.shuffle(&mut rng);
         self.salt = format!("{:016x}", rng.next_u64());
@@ -80,9 +74,14 @@ impl WallState {
     }
 }
 
-fn splitmix64(x: u64) -> u64 {
-    let mut z = x.wrapping_add(0x9E3779B97F4A7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-    z ^ (z >> 31)
+pub(crate) fn hand_rng(seed: Option<u64>, hand_index: u64) -> StdRng {
+    let Some(episode_seed) = seed else {
+        return StdRng::from_rng(&mut rand::rng());
+    };
+    // Hash the pair so adjacent episode seeds cannot replay the same input one hand later.
+    let hand_seed = Sha256::new()
+        .chain_update(episode_seed.to_le_bytes())
+        .chain_update(hand_index.to_le_bytes())
+        .finalize();
+    StdRng::from_seed(hand_seed.into())
 }

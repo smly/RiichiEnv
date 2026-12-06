@@ -82,14 +82,10 @@ class TestObservationSerialization:
 
     def test_round_trip_preserves_incremental_events_for_same_player(self):
         """Serialized observations should preserve per-player unseen-event deltas."""
-        env = RiichiEnv(seed=9)
-        obs_dict = env.reset()
-
-        hands = env.hands
-        hands[1] = []
-        hands[2] = []
-        hands[3] = []
-        env.hands = hands
+        env = RiichiEnv()
+        # Deal only suited tiles, then give each player a red dragon to discard without a claim.
+        wall = list(range(52)) + list(range(132, 136)) + list(range(52, 132))
+        obs_dict = env.reset(wall=wall)
 
         dealer_obs = obs_dict[0]
         assert [event["type"] for event in dealer_obs.events] == [
@@ -98,15 +94,9 @@ class TestObservationSerialization:
             "tsumo",
         ]
 
-        discard = dealer_obs.hand[0]
-        obs_dict = env.step({0: Action(ActionType.DISCARD, tile=discard)})
-
-        for pid in [1, 2, 3]:
-            obs = obs_dict[pid]
-            discard = obs.hand[0]
+        for pid in range(4):
+            discard = obs_dict[pid].drawn_tile
             obs_dict = env.step({pid: Action(ActionType.DISCARD, tile=discard)})
-            if env.phase == Phase.WaitResponse:
-                obs_dict = env.step({player: Action(ActionType.PASS) for player in env.active_players})
 
         dealer_obs_2 = obs_dict[0]
         assert [event["type"] for event in dealer_obs_2.events] == [
