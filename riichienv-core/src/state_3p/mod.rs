@@ -1132,11 +1132,8 @@ impl GameState3P {
                 self.current_player = claimer;
                 self.phase = Phase::WaitAct;
                 self.active_players = vec![claimer];
-                self.players[claimer as usize].forbidden_discards.clear();
-
-                if action.action_type == ActionType::Pon {
-                    self.players[claimer as usize].forbidden_discards.push(tile);
-                }
+                self.players[claimer as usize].forbidden_discards =
+                    self.rule.kuikae_discards(meld_type, tile, &tiles);
 
                 if action.action_type == ActionType::Daiminkan {
                     self._resolve_kan(claimer, action.clone());
@@ -1846,6 +1843,9 @@ impl GameState3P {
             let mut ev = serde_json::Map::new();
             ev.insert("type".to_string(), Value::String("ryukyoku".to_string()));
             ev.insert("reason".to_string(), Value::String(final_reason.clone()));
+            if reason == "kyushu_kyuhai" {
+                ev.insert("actor".to_string(), self.current_player.into());
+            }
             // Riichi deposits were already recorded by reach_accepted.
             // An abortive draw itself transfers no points.
             let deltas: Vec<i32> = if matches!(reason, "kyushu_kyuhai" | FOUR_KAN_DRAW) {

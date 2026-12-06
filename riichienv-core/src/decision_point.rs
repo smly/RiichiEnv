@@ -13,6 +13,7 @@
 use crate::action::{Action, ActionType};
 use crate::parser::{mjai_to_tid, tid_to_mjai};
 use crate::replay::MjaiEvent;
+use crate::replay::mjai_replay::NINE_TERMINALS_DRAW;
 use crate::rule::GameRule;
 
 /// What an event does to the open decision points.
@@ -106,7 +107,7 @@ pub fn effect(event: &MjaiEvent) -> Effect {
 }
 
 /// The seat that chose `event`, for the events that answer a decision point.
-pub fn chooser(event: &MjaiEvent) -> Option<usize> {
+pub fn chooser(event: &MjaiEvent, current_player: u8) -> Option<usize> {
     match event {
         MjaiEvent::Dahai { actor, .. }
         | MjaiEvent::Chi { actor, .. }
@@ -117,6 +118,11 @@ pub fn chooser(event: &MjaiEvent) -> Option<usize> {
         | MjaiEvent::Reach { actor }
         | MjaiEvent::Hora { actor, .. }
         | MjaiEvent::Kita { actor } => Some(*actor),
+        MjaiEvent::Ryukyoku { actor, reason, .. }
+            if reason.as_deref() == Some(NINE_TERMINALS_DRAW) =>
+        {
+            Some(actor.unwrap_or(usize::from(current_player)))
+        }
         _ => None,
     }
 }
@@ -166,6 +172,9 @@ pub fn matches(action: &Action, event: &MjaiEvent) -> bool {
         (ActionType::Ankan, MjaiEvent::Ankan { consumed, .. }) => {
             same_tiles(&action.consume_tiles, consumed)
         }
+        (ActionType::KyushuKyuhai, MjaiEvent::Ryukyoku { reason, .. }) => {
+            reason.as_deref() == Some(NINE_TERMINALS_DRAW)
+        }
         (ActionType::Riichi, MjaiEvent::Reach { .. })
         | (ActionType::Kita, MjaiEvent::Kita { .. }) => true,
         (ActionType::Tsumo, MjaiEvent::Hora { actor, target, .. }) => actor == target,
@@ -183,10 +192,14 @@ pub fn check(
     known_hands: &[bool],
     decision_points: &[Vec<Action>],
     discarder: Option<usize>,
+    chooser: Option<usize>,
 ) -> Result<(), String> {
-    let Some(seat) = chooser(event) else {
+    let Some(seat) = chooser else {
         return Ok(());
     };
+    if matches!(event, MjaiEvent::Ryukyoku { .. }) && seat >= known_hands.len() {
+        return Err("Nine-terminals draw requires a declaring seat or preceding draw".into());
+    }
     if !known_hands.get(seat).copied().unwrap_or(false) {
         return Ok(());
     }

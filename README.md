@@ -316,6 +316,8 @@ Applies an MJAI event dict to advance the game state. Observations must be retri
 
 After a `hora` or `ryukyoku` event, `env.scores()` reflects the event's `scores` when supplied. If the event supplies only `deltas` (also accepted as `delta`), each seat's change is added to its current balance. Those balances already include any riichi deposits paid at `reach_accepted`. For multiple ron, each `hora` can supply its own payment or an absolute scoreboard. An event without scoring fields preserves the current balances.
 
+A nine-terminals declaration by seat 3 is recorded as `{"type":"ryukyoku","reason":"kyushu_kyuhai","actor":3}`. In both three- and four-player replays, `Kyoku.steps()` yields the declaring player's observation and action. Older MJAI logs can omit the actor if the preceding draw identifies the player.
+
 ```python
 env = RiichiEnv(game_mode="4p-red-half")
 env.apply_event({"type": "start_game"})

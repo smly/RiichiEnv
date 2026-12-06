@@ -132,6 +132,12 @@ impl Action {
         let mut data = serde_json::Map::new();
         data.insert("type".to_string(), Value::String(type_str.to_string()));
 
+        if self.action_type == ActionType::KyushuKyuhai {
+            data.insert(
+                "reason".to_string(),
+                Value::from(crate::replay::mjai_replay::NINE_TERMINALS_DRAW),
+            );
+        }
         if let Some(actor) = self.actor {
             data.insert(
                 "actor".to_string(),

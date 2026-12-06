@@ -2,6 +2,8 @@
 use pyo3::{pyclass, pymethods};
 use serde::{Deserialize, Serialize};
 
+use crate::types::MeldType;
+
 #[cfg_attr(
     feature = "python",
     pyclass(module = "riichienv._riichienv", get_all, set_all, from_py_object)
@@ -50,6 +52,24 @@ impl Default for GameRule {
 }
 
 impl GameRule {
+    /// Physical tile representatives of the tile kinds forbidden on the discard after a call.
+    pub(crate) fn kuikae_discards(&self, meld: MeldType, called: u8, tiles: &[u8]) -> Vec<u8> {
+        if !self.kuikae_forbidden || !matches!(meld, MeldType::Chi | MeldType::Pon) {
+            return Vec::new();
+        }
+        let mut forbidden = vec![called];
+        if meld == MeldType::Chi {
+            let kind = called / 4;
+            let contains = |kind| tiles.iter().any(|t| t / 4 == kind);
+            if kind % 9 <= 5 && contains(kind + 1) && contains(kind + 2) {
+                forbidden.push((kind + 3) * 4);
+            } else if kind % 9 >= 3 && contains(kind - 1) && contains(kind - 2) {
+                forbidden.push((kind - 3) * 4);
+            }
+        }
+        forbidden
+    }
+
     pub fn default_tenhou() -> Self {
         Self {
             allows_ron_on_ankan_for_kokushi_musou: false,

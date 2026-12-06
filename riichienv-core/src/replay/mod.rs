@@ -96,9 +96,26 @@ impl Action {
     }
 }
 
-// Mahjong Soul RecordLiuJu type 3 denotes a four-kan abortive draw.
+// Mahjong Soul RecordLiuJu codes shared by the native and MJAI readers.
+#[cfg(feature = "python")]
+const NINE_TERMINALS_LIUJU: u8 = 1;
 #[cfg(feature = "python")]
 const FOUR_KAN_LIUJU: u8 = 3;
+pub(crate) const TRIPLE_RON_LIUJU: u8 = 5;
+
+#[cfg(feature = "python")]
+fn nine_terminals_action(seat: usize, players: usize) -> PyResult<(u8, EnvAction)> {
+    if seat >= players {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "Invalid nine-terminals declaring seat",
+        ));
+    }
+    let pid = seat as u8;
+    Ok((
+        pid,
+        EnvAction::new(ActionType::KyushuKyuhai, None, vec![], Some(pid)),
+    ))
+}
 
 /// A replacement draw or a four-kan abort after kita confirms all passes. An unfinished log leaves the response unknown.
 #[cfg(feature = "python")]
@@ -540,6 +557,14 @@ impl KyokuStepIterator {
 
             let action = &actions[slf.idx];
             match action {
+                Action::LiuJu {
+                    lj_type: NINE_TERMINALS_LIUJU,
+                    seat,
+                    ..
+                } => {
+                    slf.pending_action =
+                        Some(nine_terminals_action(*seat, slf.state.players.len())?);
+                }
                 Action::DealTile { .. }
                 | Action::BaBei { .. }
                 | Action::NoTile
@@ -1123,6 +1148,14 @@ impl KyokuStepIterator3P {
 
             let action = &actions[slf.idx];
             match action {
+                Action::LiuJu {
+                    lj_type: NINE_TERMINALS_LIUJU,
+                    seat,
+                    ..
+                } => {
+                    slf.pending_action =
+                        Some(nine_terminals_action(*seat, slf.state.players.len())?);
+                }
                 Action::DealTile { .. } | Action::NoTile | Action::LiuJu { .. } => {
                     slf.state.apply_log_action(action);
                     slf.idx += 1;
