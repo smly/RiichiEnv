@@ -15,7 +15,7 @@ import tempfile
 
 import pytest
 
-from riichienv import ActionType, GameRule, MjaiReplay, MjSoulReplay, RiichiEnv
+from riichienv import ActionType, GameRule, MeldType, MjaiReplay, MjSoulReplay, RiichiEnv
 from riichienv import _riichienv as core
 from riichienv.convert import tid_to_mpsz
 
@@ -1518,6 +1518,63 @@ class TestReplayMatchesLivePlay:
         assert live[2] == [(ActionType.PASS, *window)]
         assert live[3] == [(ActionType.RON, *window)]
         assert _replay_decisions(log, "mjsoul") == live
+
+    def test_triple_ron_on_ankan_preserves_pre_kan_observations(self):
+        # Combine kokushi chankan and the triple-ron draw in a custom rule.
+        rule = GameRule.default_mjsoul()
+        rule.sanchaho_is_draw = True
+        kokushi = "1m 9m 1p 1s 9s 1z 2z 3z 4z 5z 6z 7z".split()
+        hands = [
+            "9p 9p 9p 2m 3m 4m 6m 7m 8m 2s 3s 4s 6s".split(),
+            *(kokushi + [pair] for pair in ("1m", "9m", "1p")),
+        ]
+        wall = _build_wall(hands, ["9p"], dead_wall=["5p", "5p", "6p", "6p"], indicator="5s")
+        env = RiichiEnv("4p-red-single", rule=rule)
+        policy = _scripted_policy(caller=0, call_types={ActionType.ANKAN}, ronner=(1, 2, 3), ron_on_offer=1)
+        live, log = _play_live(env, wall, policy)
+        assert [e.get("reason") for e in log if e["type"] == "ryukyoku"] == ["sanchaho"]
+        (hand,) = _replay_kyokus(log, "mjsoul")
+        for seat in (1, 2, 3):
+            [(obs, action)] = hand.steps(seat, rule=rule)
+            assert action.target == 0
+            assert (
+                _decision(obs, action)
+                == live[seat][0]
+                == (ActionType.RON, frozenset({ActionType.RON, ActionType.PASS}), (0, 0, 0, 0), 1)
+            )
+
+    @pytest.mark.parametrize("preset", ["tenhou", "mjsoul"])
+    def test_kakan_can_be_robbed_by_only_two_of_three_waiting_opponents(self, preset):
+        # All three opponents wait on 4p/7p. Seat 1 discards the 4p that seat 0 pons.
+        hands = [
+            "4p 4p 1m 9m 1s 9s 1p 9p 1z 2z 3z 4z 5z".split(),
+            "2m 3m 4m 6m 7m 8m 2s 3s 4s 5p 6p 8s 8s".split(),
+            "2m 3m 4m 3s 4s 5s 6s 7s 8s 5p 6p 2p 2p".split(),
+            "2m 3m 4m 5m 6m 7m 2s 3s 4s 5p 6p 6s 6s".split(),
+        ]
+        wall = _build_wall(hands, ["6z", "4p", "6z", "6z", "6z", "4p"], dead_wall=["7z"] * 4, indicator="9m")
+        env = RiichiEnv("4p-red-single", rule=getattr(GameRule, f"default_{preset}")(), validate_actions=True)
+        policy = _scripted_policy(
+            caller=0, call_types={ActionType.PON, ActionType.KAKAN}, ronner=(2, 3), ron_on_offer=2
+        )
+        live, log = _play_live(env, wall, policy)
+        pon = next(e for e in log if e["type"] == "pon")
+        assert (pon["actor"], pon["target"], pon["pai"]) == (0, 1, "4p")
+        assert {tid_to_mpsz(t * 4) for t in env.get_observation(1).waits} == {"4p", "7p"}
+        assert all(ActionType.RON not in offered for _, offered, *_ in live[1])
+        assert [(e["actor"], e["target"]) for e in log if e["type"] == "hora"] == [(2, 0), (3, 0)]
+
+        (hand,) = _replay_kyokus(log, preset)
+        steps = list(hand.steps(skip_single_action=False))
+        kan = next(i for i, (_, _, a) in enumerate(steps) if a.action_type == ActionType.KAKAN)
+        replies = steps[kan + 1 :]
+        assert [(seat, a.action_type, a.target) for seat, _, a in replies] == [
+            (2, ActionType.RON, 0),
+            (3, ActionType.RON, 0),
+        ]
+        for seat, obs, action in replies:
+            assert obs.melds[0][0].meld_type == MeldType.Kakan
+            assert _decision(obs, action) == live[seat][-1]
 
     def test_ankan_kokushi_ron_with_another_pass_matches_live_play_3p(self):
         kokushi = ["1m", "9m", "1p", "1s", "9s", "1z", "2z", "3z", "4z", "5z", "6z", "7z"]
