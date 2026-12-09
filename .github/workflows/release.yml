@@ -25,12 +25,14 @@ jobs:
   linux:
     runs-on: ${{ matrix.platform.runner }}
     strategy:
+      fail-fast: false
       matrix:
         platform:
           - runner: ubuntu-latest
             target: x86_64
           - runner: ubuntu-latest
             target: x86
+            container: manylinux2014-i686:release
           - runner: ubuntu-latest
             target: aarch64
     steps:
@@ -40,10 +42,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: 3.x
+      - name: Add a fallback CentOS Vault mirror for i686
+        if: matrix.platform.target == 'x86'
+        run: |
+          docker build --platform linux/386 --tag manylinux2014-i686:release - <<'EOF'
+          FROM quay.io/pypa/manylinux2014_i686:latest
+          RUN sed -Ei 's|^baseurl=https://vault\.centos\.org/(.*)$|& https://archive.kernel.org/centos-vault/\1|' /etc/yum.repos.d/*.repo
+          EOF
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
+          container: ${{ matrix.platform.container }}
           args: --release --out dist --find-interpreter
           sccache: 'true'
           manylinux: auto
@@ -85,29 +95,28 @@ jobs:
           path: dist
 
   macos:
-    runs-on: ${{ matrix.platform.runner }}
+    runs-on: macos-15
     strategy:
       matrix:
-        platform:
-          - runner: macos-14
-            target: aarch64
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: actions/setup-python@v5
+        id: python
         with:
-          python-version: 3.x
+          python-version: ${{ matrix.python-version }}
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
-          target: ${{ matrix.platform.target }}
-          args: --release --out dist --find-interpreter
+          target: aarch64
+          args: --release --out dist --interpreter "${{ steps.python.outputs.python-path }}"
           sccache: 'true'
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
-          name: wheels-macos-${{ matrix.platform.target }}
+          name: wheels-macos-aarch64-py${{ matrix.python-version }}
           path: dist
 
   sdist:
