@@ -30,9 +30,9 @@ jobs:
         platform:
           - runner: ubuntu-latest
             target: x86_64
-          - runner: ubuntu-latest
+          # Ubuntu 26.04 blocks networking in i686 containers (actions/runner-images#14790).
+          - runner: ubuntu-24.04
             target: x86
-            container: manylinux2014-i686:release
           - runner: ubuntu-latest
             target: aarch64
     steps:
@@ -42,18 +42,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: 3.x
-      - name: Add a fallback CentOS Vault mirror for i686
-        if: matrix.platform.target == 'x86'
-        run: |
-          docker build --platform linux/386 --tag manylinux2014-i686:release - <<'EOF'
-          FROM quay.io/pypa/manylinux2014_i686:latest
-          RUN sed -Ei 's|^baseurl=https://vault\.centos\.org/(.*)$|& https://archive.kernel.org/centos-vault/\1|' /etc/yum.repos.d/*.repo
-          EOF
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          container: ${{ matrix.platform.container }}
           args: --release --out dist --find-interpreter
           sccache: 'true'
           manylinux: auto
