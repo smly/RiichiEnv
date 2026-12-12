@@ -90,6 +90,7 @@ export const en: Messages = {
     'Turn: {name}': 'Turn: {name}',
     'View from {name}': 'View from {name}',
     '{honba} honba / {kyotaku} riichi sticks': '{honba} honba / {kyotaku} riichi sticks',
+    tableCounters: '{honba} hon / {kyotaku} depo',
     'Wait:': 'Wait:',
     'Replay controls': 'Replay controls',
     'Previous step (←)': 'Previous step (←)',

@@ -88,6 +88,7 @@ export const ja = {
     'Turn: {name}': '手番：{name}',
     'View from {name}': '{name}の視点に切り替え',
     '{honba} honba / {kyotaku} riichi sticks': '{honba} 本場 / 供託 {kyotaku}',
+    tableCounters: '{honba} 本場 / 供託 {kyotaku}',
     'Wait:': '待ち：',
     'Replay controls': '再生コントロール',
     'Previous step (←)': '前の手順（←）',

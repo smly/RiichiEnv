@@ -266,11 +266,12 @@ export class Renderer2D implements IRenderer {
 
             // Info Box
             const infoBox = InfoRenderer.renderPlayerInfo(
-                p,
+                pc === 3 ? p.kitaCount : 0,
                 i,
                 this.viewpoint,
                 state.currentActor,
                 this.onViewpointChange,
+                this.i18n,
                 state.playerNames[i],
             );
             children.push(infoBox);

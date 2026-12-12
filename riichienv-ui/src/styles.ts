@@ -182,6 +182,18 @@ export const VIEWER_CSS = `
     .player-info-box:hover {
         background-color: #444 !important;
     }
+    .kita-display-2d {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        font-size: 16px;
+        font-weight: bold;
+    }
+    .kita-display-2d .tile-layer {
+        width: 26px;
+        height: 38px;
+    }
     .active-viewpoint {
         border: 2px solid #aaa;
         background: rgba(0,0,0,0.8);

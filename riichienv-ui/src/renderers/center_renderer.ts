@@ -229,16 +229,21 @@ export class CenterRenderer {
 
         // Row 2: Text "{honba}, {kyotaku}"
         const row2 = document.createElement('div');
-        row2.innerText = i18n.text('{honba} honba / {kyotaku} riichi sticks', {
-            honba: state.honba,
-            kyotaku: state.kyotaku,
-        });
+        const counts = { honba: state.honba, kyotaku: state.kyotaku };
+        const description = i18n.text('{honba} honba / {kyotaku} riichi sticks', counts);
+        row2.className = 'table-counters-2d';
+        row2.textContent = i18n.text('tableCounters', counts);
+        row2.setAttribute('role', 'img');
+        row2.setAttribute('aria-label', description);
+        row2.title = description;
         Object.assign(row2.style, {
-            fontSize: '1.2em',
+            fontSize: '15px',
+            lineHeight: '20px',
+            whiteSpace: 'nowrap',
             fontWeight: 'bold',
             color: 'white',
             marginBottom: '8px',
-            fontFamily: 'monospace',
+            fontVariantNumeric: 'tabular-nums',
         });
         contentContainer.appendChild(row2);
 

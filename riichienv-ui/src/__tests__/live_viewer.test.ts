@@ -185,6 +185,42 @@ it('accepts actions without tsumogiri and invalidates selections on cancel or vi
     expect(next(1)).toBe(false);
 });
 
+it.each([3, 4] as const)('keeps English 2D counters on one line for %i players', (playerCount) => {
+    const viewer = mount({ renderer: '2d', playerCount, language: 'en' });
+    viewer.pushEvent({ ...deal, honba: 0, kyotaku: 2, tehais: deal.tehais.slice(0, playerCount) });
+    viewer.updateImmediate();
+    const counters = viewer.container.querySelector<HTMLElement>('.table-counters-2d')!;
+    expect(counters.textContent).toBe('0 hon / 2 depo');
+    expect(counters.style.whiteSpace).toBe('nowrap');
+    expect(counters.getAttribute('aria-label')).toBe('0 honba / 2 riichi sticks');
+    expect(counters.nextElementSibling?.querySelectorAll('.tile-sprite')).toHaveLength(5);
+});
+
+it('shows extracted north tiles by seat after replacement draws and clears them on the next deal', () => {
+    const viewer = mount({ renderer: '2d', playerCount: 3, display: { showOpponentHands: false } });
+    const start = { ...deal, oya: 0, scores: [35000, 35000, 35000], tehais: [mine, mine, mine] };
+    viewer.pushEvent(start);
+    for (const actor of [0, 1, 1]) {
+        viewer.pushEvents([
+            { type: 'tsumo', actor, pai: 'N' },
+            { type: 'kita', actor },
+        ]);
+    }
+    viewer.pushEvent({ type: 'tsumo', actor: 1, pai: '5s' });
+    viewer.updateImmediate();
+    const badges = () => viewer.container.querySelectorAll('.player-info-box .kita-display-2d');
+    expect(badges()).toHaveLength(2);
+    expect(badges()[0].getAttribute('aria-label')).toBe('抜きドラ ×1');
+    expect(badges()[1].textContent).toBe('×2');
+    expect(badges()[1].querySelector('.tile-sprite')).not.toBeNull();
+    viewer.setViewpoint(1);
+    viewer.updateImmediate();
+    expect(viewer.container.querySelector('.active-viewpoint .kita-display-2d')?.textContent).toBe('×2');
+    viewer.pushEvent(start);
+    viewer.updateImmediate();
+    expect(badges()).toHaveLength(0);
+});
+
 it('reconstructs a sanma feed with missing opponent hands and a revealed winning draw', () => {
     const viewer = mount({ playerCount: 3, playerSeat: 1 });
     viewer.reset([
