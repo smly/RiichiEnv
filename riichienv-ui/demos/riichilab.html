@@ -9,10 +9,18 @@
     main { height: 100dvh; max-width: 1280px; margin: auto; display: grid; grid-template-rows: auto minmax(260px,1fr) auto; }
     header, footer { padding: 12px 16px; }
     header, .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    h1 { font-size: 18px; margin: 0 auto 0 0; }
+    h1 { font-size: 18px; margin: 0; }
+    form { display: flex; flex: 1 1 300px; gap: 6px; min-width: 0; }
+    #url {
+        flex: 1; min-width: 0; font: inherit; background: #092022; color: inherit;
+        border: 1px solid #52736c; border-radius: 6px; padding: 7px 10px;
+    }
+    #url::placeholder { color: #abc7be; }
+    #open { background: #ffda83; color: #102426; border-color: #ffda83; }
+    #board > p { max-width: 38em; padding: 16px; overflow-wrap: anywhere; }
     .games { display: flex; gap: 3px; }
     a { color: #abc7be; text-underline-offset: 3px; }
-    header select, .bar select, .games a, .bar button, #retry {
+    header select, header button, .bar select, .games a, .bar button, #retry {
         font: inherit; font-weight: 600; color: inherit; background: #203e40; border: 1px solid #406262;
         border-radius: 6px; padding: 7px 12px; cursor: pointer; text-decoration: none;
     }
@@ -21,18 +29,22 @@
     #scene { color: #ffda83; background: transparent; }
     .bar button:disabled { opacity: .45; cursor: default; }
     :focus-visible { outline: 2px solid white; outline-offset: 2px; }
-    #board { min-width: 0; min-height: 0; display: grid; place-items: center; }
+    #board { min-width: 0; min-height: 0; display: grid; place-items: center; -webkit-user-select: none; user-select: none; }
     #board > div { background: transparent !important; align-items: center !important; }
     #board .player-info-box { white-space: nowrap; }
     #transport { margin: 0; border: 0; padding: 0; min-width: 0; }
     #seek { width: 100%; margin: 0 0 8px; accent-color: #ffda83; cursor: pointer; }
     output { font-variant-numeric: tabular-nums; margin-right: auto; }
     #source { margin-left: auto; font-size: 13px; }
+    @media (max-width: 1040px) {
+        form { order: 1; flex-basis: 100%; }
+        h1 { margin-right: auto; }
+    }
     @media (max-width: 780px) {
         header, footer { padding: 8px; }
         header, .bar { gap: 5px; font-size: 13px; }
         header select, .bar select, .games a, .bar button { padding: 8px; }
-        #seat { max-width: 45vw; }
+        #seat { max-width: 42vw; }
         #scene { order: 1; }
         #round { order: 1; }
         #source { order: 2; }
@@ -42,7 +54,12 @@
 <main>
     <header>
         <h1>RiichiLab 牌譜再生</h1>
-        <nav class="games" aria-label="対局">
+        <form method="get" aria-label="牌譜を開く">
+            <input id="url" name="url" type="url" required aria-label="RiichiLab の対局または牌譜 URL"
+                placeholder="https://riichi.dev/games/…" spellcheck="false" autocomplete="off">
+            <button id="open" type="submit">開く</button>
+        </form>
+        <nav class="games" aria-label="サンプル対局">
             <a href="?players=4">四麻</a>
             <a href="?players=3">三麻</a>
         </nav>
@@ -64,8 +81,8 @@
                 </select>
                 <output id="position" aria-live="off"></output>
                 <select id="round" aria-label="局を選ぶ"></select>
-                <button id="scene"></button>
-                <a id="source" target="_blank" rel="noopener noreferrer">元の対局 ↗</a>
+                <button id="scene" hidden></button>
+                <a id="source" target="_blank" rel="noopener noreferrer" hidden>元の対局 ↗</a>
             </div>
         </fieldset>
     </footer>
@@ -86,25 +103,57 @@
         },
     };
     const params = new URLSearchParams(location.search);
-    const count = params.get('players') === '3' ? 3 : 4;
-    const game = games[count];
+    const customUrl = params.get('url')?.trim();
     const byId = id => document.getElementById(id);
     const board = byId('board'), seat = byId('seat'), renderer = byId('renderer'), language = byId('language');
     const play = byId('play'), seek = byId('seek'), speed = byId('speed'), round = byId('round');
     const source = byId('source');
-    document.querySelector(`a[href="?players=${count}"]`).setAttribute('aria-current', 'page');
-    source.href = `https://riichi.dev/games/${game.id}`;
-    game.names.forEach((name, i) => seat.add(new Option(name + ' 視点', i)));
-    seat.value = game.seat;
-    // The last discard of East 2 shows pinzu in all three small tile groups.
-    if (count === 4 && params.get('scene') === 'pinzu') {
-        game.highlight = 350;
-        game.caption = '東2局・筒子の副露とドラ表示牌';
-        renderer.value = '3d';
-    }
-    byId('scene').textContent = game.caption;
+    byId('url').value = customUrl ?? '';
+    const fetchOptions = { credentials: 'omit', referrerPolicy: 'no-referrer' };
+    class ReplayError extends Error {}
 
-    let events, viewer, step, timer;
+    async function resolveGame() {
+        if (!customUrl) {
+            const players = params.get('players') === '3' ? 3 : 4;
+            const sample = { ...games[players], day: '2026/12/12' };
+            document.querySelector(`a[href="?players=${players}"]`).setAttribute('aria-current', 'page');
+            if (players === 4 && params.get('scene') === 'pinzu') {
+                sample.highlight = 350;
+                sample.caption = '東2局・筒子の副露とドラ表示牌';
+                renderer.value = '3d';
+            }
+            return sample;
+        }
+
+        const invalid = new ReplayError('RiichiLab の対局 URL または公開牌譜の .jsonl.gz URL を入力してください。');
+        if (!URL.canParse(customUrl)) throw invalid;
+        const url = new URL(customUrl);
+        if (url.username || url.password) throw invalid;
+        if (url.origin === 'https://logs.riichi.dev') {
+            const log = /^\/mjai-logs\/(\d{4}\/\d{2}\/\d{2})\/([\w-]{1,128})\.jsonl\.gz$/.exec(url.pathname);
+            if (!log) throw invalid;
+            return { id: log[2], day: log[1] };
+        }
+        const id = /^\/games\/([\w-]{1,128})\/?$/.exec(url.pathname)?.[1];
+        if (!['https://riichi.dev', 'https://www.riichi.dev'].includes(url.origin) || !id || id === 'live') throw invalid;
+
+        // RiichiLab permalinks encode a one-based step and a zero-based seat, e.g. ?82s2.
+        const position = /^\?(\d{1,6})?(?:s([0-3]))?(?:[&=]|$)/.exec(url.search);
+        const seat = Number(position?.[2] ?? 0);
+        const step = Number(position?.[1] ?? 0);
+        const sample = Object.values(games).find(game => game.id === id);
+        if (sample) return { id, day: '2026/12/12', names: sample.names, seat, step };
+        const response = await fetch(`https://api.riichi.dev/api/v1/games/${id}`, fetchOptions);
+        if (!response.ok) throw new ReplayError('終了済みの公開対局が見つかりません。URL を確認してください。');
+        const { data } = await response.json();
+        const day = data?.played_at?.slice(0, 10).replaceAll('-', '/'); // UTC, as stored by RiichiLab
+        if (data?.id !== id || !/^\d{4}\/\d{2}\/\d{2}$/.test(day)) throw invalid;
+        const names = [];
+        for (const player of data.players ?? []) names[player.seat] = player.bot_name ?? `Bot ${player.bot_id}`;
+        return { id, day, names, seat, step };
+    }
+
+    let game, count, events, viewer, step, timer;
     const starts = [];
     function setPlaying(playing) {
         clearTimeout(timer);
@@ -150,25 +199,43 @@
         setPlaying(false);
     }
     async function load() {
-        const url = `https://logs.riichi.dev/mjai-logs/2026/12/12/${game.id}.jsonl.gz`;
-        const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
-        if (!response.ok) throw new Error(response.statusText);
+        game = await resolveGame();
+        const url = `https://logs.riichi.dev/mjai-logs/${game.day}/${game.id}.jsonl.gz`;
+        const response = await fetch(url, fetchOptions);
+        if (!response.ok) throw new ReplayError('公開牌譜を取得できませんでした。URL と公開状況を確認してください。');
         const bytes = new Uint8Array(await response.arrayBuffer());
         const text = bytes[0] === 0x1f && bytes[1] === 0x8b
             ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
             : new TextDecoder().decode(bytes);
-        events = text.trim().split(/\r?\n/).map(line => JSON.parse(line));
+        const log = text.trim().split(/\r?\n/).map(line => JSON.parse(line));
+        count = log.find(e => e.type === 'start_kyoku')?.tehais?.length;
+        if (![3, 4].includes(count) || log.at(-1)?.type !== 'end_game') {
+            throw new ReplayError('終了済みの三麻・四麻の牌譜を指定してください。');
+        }
+        // RiichiLab's viewer excludes the game envelope when numbering replay steps.
+        events = customUrl ? log.filter(e => e.type !== 'start_game' && e.type !== 'end_game') : log;
+        const names = log.find(e => e.type === 'start_game')?.names;
+        game.names = Array.from({ length: count }, (_, i) => game.names?.[i] || names?.[i] || `Player ${i + 1}`);
+        game.names.forEach((name, i) => seat.add(new Option(name + ' 視点', i)));
+        seat.value = game.seat < count ? game.seat : 0;
+        source.href = `https://riichi.dev/games/${game.id}`;
+        source.hidden = false;
+        if (game.caption) {
+            byId('scene').textContent = game.caption;
+            byId('scene').hidden = false;
+            byId('scene').onclick = () => jump(game.highlight);
+        }
         for (const [i, event] of events.entries()) {
             if (event.type !== 'start_kyoku') continue;
-            if (event.tehais.length !== count) throw new Error('Seat count mismatch');
+            if (event.tehais.length !== count) throw new ReplayError('局ごとのプレイヤー数が一致しません。');
             starts.push(i);
             const wind = { E: '東', S: '南', W: '西', N: '北' }[event.bakaze];
             round.add(new Option(`${wind}${event.kyoku}局 ${event.honba}本場`, i));
         }
-        if (!starts.length || events.at(-1).type !== 'end_game') throw new Error('Incomplete game');
         seek.min = starts[0];
         seek.max = events.length - 1;
-        step = params.has('scene') ? game.highlight : starts[0];
+        const highlight = !customUrl && params.has('scene');
+        step = highlight ? game.highlight : Math.min(Math.max(starts[0], (game.step || 1) - 1), events.length - 1);
         mount();
         byId('transport').disabled = false;
         seat.onchange = renderer.onchange = mount;
@@ -183,13 +250,20 @@
         round.onchange = () => jump(Number(round.value));
         byId('back').onclick = () => jump(step - 1);
         byId('next').onclick = () => jump(step + 1);
-        byId('scene').onclick = () => jump(game.highlight);
-        setPlaying(!params.has('scene'));
+        setPlaying(!highlight && !game.step);
     }
     load().catch(error => {
         console.error(error);
         const message = board.querySelector('p') ?? document.createElement('p');
-        message.textContent = '牌譜を読み込めませんでした。通信環境とビルドを確認してください。';
+        message.setAttribute('role', 'alert');
+        message.textContent = error instanceof ReplayError ? error.message : '牌譜を読み込めませんでした。通信環境とビルドを確認してください。';
+        if (customUrl && !game && error instanceof TypeError && location.origin !== 'http://localhost:5173') {
+            message.textContent = '対局 URL の読み込みには localhost:5173 でデモを開くか、牌譜の .jsonl.gz URL を直接指定してください。';
+            const link = document.createElement('a');
+            link.href = 'http://localhost:5173/demos/riichilab.html?' + new URLSearchParams({ url: customUrl });
+            link.textContent = 'この対局を localhost:5173 で開く';
+            message.append(' ', link);
+        }
         const retry = document.createElement('button');
         retry.id = 'retry';
         retry.textContent = '再試行';

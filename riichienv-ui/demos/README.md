@@ -2,10 +2,28 @@
 
 ## RiichiLab replays
 
-Run `npm run build` in `riichienv-ui` and open [riichilab.html](riichilab.html)
-in a browser. The demo fetches a completed MJAI game directly from RiichiLab
-and feeds events to `LiveViewer` one at a time. Playback uses a simulated pace.
-The browser receives the full public log and the viewer masks the other hands.
+Run these commands in `riichienv-ui` to open a public, completed match.
+
+```sh
+npm run build
+python3 -m http.server 5173 --bind 127.0.0.1
+```
+
+Open [the replay demo](http://localhost:5173/demos/riichilab.html), paste a
+RiichiLab game URL and click **開く**. Use the hostname `localhost` and port
+`5173` so the RiichiLab API allows the browser to look up the UTC log date
+and seat names. The demo detects the player count from the first deal.
+
+- A game URL such as `https://riichi.dev/games/eb3d983a-fc9b-4cc0-9368-76c941d0c153` starts playback.
+- A [permalink with a step and seat](riichilab.html?url=https%3A%2F%2Friichi.dev%2Fgames%2Feb3d983a-fc9b-4cc0-9368-76c941d0c153%3F350s2)
+  opens paused at that position. The demo accepts the encoded URL through
+  `?url=`. RiichiLab counts steps from 1 and seats from 0.
+- A direct `https://logs.riichi.dev/mjai-logs/YYYY/MM/DD/<id>.jsonl.gz` URL
+  and the two samples below also work without the metadata API. Direct logs
+  without names use numbered seats.
+
+The browser receives the full public log and feeds events to `LiveViewer` at
+a simulated pace. The viewer masks the other hands.
 
 | Match | Start playback | Open paused at a highlight |
 | --- | --- | --- |
