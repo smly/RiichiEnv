@@ -18,6 +18,7 @@ export class Renderer3D implements IRenderer {
     i18n = new I18n();
     container: HTMLElement;
     viewpoint: number = 0;
+    onHandTile?: IRenderer['onHandTile'];
     onViewpointChange: ((pIdx: number) => void) | null = null;
     onCenterClick: (() => void) | null = null;
     onSettingsClick: (() => void) | null = null;
@@ -179,7 +180,7 @@ export class Renderer3D implements IRenderer {
         this.renderRiichiSticks(tableInner, state);
 
         // Floating score labels on table (above riichi sticks)
-        this.renderFloatingScores(tableInner, state);
+        if (state.eventIndex) this.renderFloatingScores(tableInner, state);
 
         // Collect waits and build per-player "danger waits" (exclude own waits from own hand highlight)
         const activeWaits = new Set<string>();
@@ -271,7 +272,7 @@ export class Renderer3D implements IRenderer {
             event.stopPropagation();
             this.onSettingsClick?.();
         };
-        uiOverlay.appendChild(settingsButton);
+        if (this.onSettingsClick) uiOverlay.appendChild(settingsButton);
 
         // Player identity panels (at viewport edges)
         state.players.forEach((_, i) => {
@@ -336,7 +337,7 @@ export class Renderer3D implements IRenderer {
         }
 
         // 6. Result modals
-        if (state.lastEvent && state.lastEvent.type === 'end_kyoku' && state.lastEvent.meta) {
+        if (displayOptions?.showResults !== false && state.lastEvent?.type === 'end_kyoku' && state.lastEvent.meta) {
             let modal: HTMLElement | null = null;
             if (state.lastEvent.meta.ryukyoku) {
                 modal = ResultRenderer.renderRyukyokuModal(state.lastEvent.meta.ryukyoku, sourceState, this.i18n);
@@ -376,6 +377,7 @@ export class Renderer3D implements IRenderer {
             center.appendChild(rail);
         }
 
+        if (!state.eventIndex) return center;
         state.players.forEach((p, i) => {
             const wind = document.createElement('span');
             const seat = relativeSeat(i, this.viewpoint);
@@ -512,6 +514,7 @@ export class Renderer3D implements IRenderer {
 
             const el = document.createElement('div');
             el.className = 'floating-score-3d';
+            if (!this.onViewpointChange) el.style.cursor = 'default';
             el.textContent = String(p.score);
 
             // Align the number's center, rather than its top edge, on every side.
@@ -914,6 +917,7 @@ export class Renderer3D implements IRenderer {
                 }
             }
 
+            this.onHandTile?.(tDiv, { seat: vpIdx, index: idx, pai: t, drawn: isDrawnTile });
             tilesDiv.appendChild(tDiv);
         });
         handArea.appendChild(tilesDiv);

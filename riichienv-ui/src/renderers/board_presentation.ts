@@ -5,6 +5,8 @@ export interface DisplayOptions {
     showWaits: boolean;
     /** Whether tile faces include corner numbers and honor abbreviations. Defaults to false. */
     showTileLabels?: boolean;
+    /** Set false when the host provides its own result overlay. */
+    showResults?: boolean;
 }
 
 export const DEFAULT_DISPLAY_OPTIONS: Readonly<DisplayOptions> = {

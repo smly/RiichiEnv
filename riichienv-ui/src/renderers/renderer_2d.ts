@@ -4,6 +4,7 @@ import { VIEWER_CSS } from '../styles';
 import type { BoardState } from '../types';
 import { type DisplayOptions, presentBoard } from './board_presentation';
 import { CenterRenderer } from './center_renderer';
+import { drawnTileIndex } from './hand_presentation';
 import { HandRenderer } from './hand_renderer';
 import { InfoRenderer } from './info_renderer';
 import type { IRenderer } from './renderer_interface';
@@ -40,6 +41,7 @@ export class Renderer2D implements IRenderer {
         }
     }
 
+    onHandTile?: IRenderer['onHandTile'];
     onViewpointChange: ((pIdx: number) => void) | null = null;
     onCenterClick: (() => void) | null = null;
 
@@ -268,40 +270,26 @@ export class Renderer2D implements IRenderer {
                 i,
                 this.viewpoint,
                 state.currentActor,
-                this.onViewpointChange || (() => {}),
+                this.onViewpointChange,
                 state.playerNames[i],
             );
             children.push(infoBox);
 
             // Hand
-            let hasDraw = false;
-            let shouldAnimate = false;
-
-            if (state.currentActor === i && state.lastEvent) {
-                const type = state.lastEvent.type;
-                if (type === 'tsumo' && state.lastEvent.actor === i) {
-                    hasDraw = true;
-                    shouldAnimate = true;
-                } else if (type === 'reach' && state.lastEvent.actor === i) {
-                    hasDraw = true;
-                    shouldAnimate = false;
-                }
-            }
-
-            const playerState = state.players[i];
             let dAnim;
             if (state.dahaiAnim && state.currentActor === i) {
                 dAnim = state.dahaiAnim;
             }
 
             const hand = HandRenderer.renderHand(
-                playerState.hand,
-                playerState.melds,
+                p.hand,
+                p.melds,
                 i,
                 dangerWaitsByPlayer[i],
-                hasDraw,
+                drawnTileIndex(p, i, state) >= 0,
                 dAnim,
-                shouldAnimate,
+                state.lastEvent?.type === 'tsumo',
+                i === this.viewpoint ? this.onHandTile : undefined,
             );
             children.push(hand);
 
@@ -317,7 +305,7 @@ export class Renderer2D implements IRenderer {
         }
 
         // End Kyoku Modal
-        if (state.lastEvent && state.lastEvent.type === 'end_kyoku' && state.lastEvent.meta) {
+        if (displayOptions?.showResults !== false && state.lastEvent?.type === 'end_kyoku' && state.lastEvent.meta) {
             let modal: HTMLElement | null = null;
 
             if (state.lastEvent.meta.ryukyoku) {

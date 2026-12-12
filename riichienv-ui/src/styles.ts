@@ -26,6 +26,12 @@ export const VIEWER_CSS = `
     .mahjong-board svg { width: 100%; height: 100%; display: block; }
     .mahjong-board .center-info svg { width: auto; height: 100%; }
     
+    .riichienv-discard { cursor: pointer; touch-action: manipulation; }
+    .riichienv-discard:hover, .riichienv-discard:focus-visible {
+        outline: 3px solid #f8d878;
+        outline-offset: 1px;
+        z-index: 11;
+    }
     .tile-layer {
         position: relative;
         width: 100%;

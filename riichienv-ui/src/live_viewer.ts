@@ -1,51 +1,107 @@
-import { createGameConfig4P, createLayoutConfig4P, type GameConfig, type LayoutConfig } from './config';
+import {
+    createGameConfig3P,
+    createGameConfig4P,
+    createLayout3DConfig3P,
+    createLayout3DConfig4P,
+    createLayoutConfig3P,
+    createLayoutConfig4P,
+    type GameConfig,
+    type LayoutConfig,
+    type LayoutConfig3D,
+} from './config';
 import { COLORS } from './constants';
 import { GameState } from './game_state';
+import type { Locale } from './i18n/index';
 import { ICON_EYE } from './icons';
 import { LiveController } from './live_controller';
+import { bindDiscard, type ChooseAction, discardIndex, type LiveDecision, type LiveHandTile } from './live_input';
+import { DEFAULT_DISPLAY_OPTIONS, type DisplayOptions } from './renderers/board_presentation';
 import { Renderer2D } from './renderers/renderer_2d';
+import { Renderer3D } from './renderers/renderer_3d';
 import type { IRenderer } from './renderers/renderer_interface';
-import type { MjaiEvent } from './types';
+import type { BoardState, MjaiEvent, PlayerConfig } from './types';
 import { initWasm } from './wasm/loader';
 
-/**
- * Live game viewer that receives MJAI events incrementally.
- *
- * Usage:
- *   const viewer = new LiveViewer('container-id', { perspective: 0 });
- *   viewer.pushEvent({ type: 'start_kyoku', ... });
- *   viewer.pushEvent({ type: 'tsumo', actor: 0, pai: '1m' });
- */
+export interface LiveViewerOptions {
+    /** Initial viewpoint for a rotatable board. */
+    perspective?: number;
+    /** Fixed seat for a single-player feed. Also masks opponents' deals, draws and waits. */
+    playerSeat?: number;
+    playerCount?: 3 | 4;
+    config?: GameConfig;
+    layout?: LayoutConfig;
+    layout3d?: LayoutConfig3D;
+    renderer?: '2d' | '3d';
+    language?: Locale;
+    players?: PlayerConfig[];
+    display?: Partial<DisplayOptions>;
+    sidebar?: boolean;
+    keyboard?: boolean;
+    availableWidth?: () => number;
+    availableHeight?: () => number;
+    maxScale?: number;
+    onViewpointChange?: (seat: number) => void;
+    /** Called again on each render. Use update() to refresh host hints between events. */
+    decorateTile?: (element: HTMLElement, tile: LiveHandTile) => void;
+}
+
+/** Copy before masking or enriching end-of-round metadata. The host owns the source log. */
+function liveEvent(source: MjaiEvent, playerCount: number, seat?: number): MjaiEvent {
+    const event = structuredClone(source);
+    if (seat === undefined) return event;
+    if (event.type === 'start_kyoku') {
+        const hands = event.tehais;
+        event.tehais = Array.from({ length: playerCount }, (_, i) => {
+            const hand = hands?.[i];
+            if (i === seat && hand?.length) return hand;
+            return Array(hand?.length || 13).fill('?');
+        });
+    }
+    if (event.type === 'tsumo' && event.actor !== seat) event.pai = '?';
+    if (event.actor !== seat && event.meta) delete event.meta.waits;
+    return event;
+}
+
+/** Incremental MJAI board. Only the host advances the game, including after a choice. */
 export class LiveViewer {
     gameState: GameState;
     renderer: IRenderer;
     container: HTMLElement;
     controller: LiveController;
     debugPanel: HTMLElement;
-    private _rafId: number = 0;
+    /** Stable, scaled layer for host-owned controls. Enable pointer events on interactive children. */
+    readonly overlay: HTMLElement;
+    readonly fit: () => void;
+    private readonly display: DisplayOptions;
+    private readonly playerSeat?: number;
+    private readonly disposers: (() => void)[] = [];
+    private decision?: { actions: readonly MjaiEvent[]; choose: ChooseAction };
+    private disposed = false;
+    private _rafId = 0;
 
-    constructor(containerId: string, options?: { perspective?: number; config?: GameConfig; layout?: LayoutConfig }) {
-        const gc = options?.config ?? createGameConfig4P();
-        const lc = options?.layout ?? createLayoutConfig4P();
-
-        const el = document.getElementById(containerId);
-        if (!el) throw new Error(`Container #${containerId} not found`);
+    constructor(
+        container: string | HTMLElement,
+        private readonly options: LiveViewerOptions = {},
+    ) {
+        const gc = options.config ?? (options.playerCount === 3 ? createGameConfig3P() : createGameConfig4P());
+        const sanma = gc.playerCount === 3;
+        const lc = options.layout ?? (sanma ? createLayoutConfig3P() : createLayoutConfig4P());
+        const l3 = options.layout3d ?? (sanma ? createLayout3DConfig3P() : createLayout3DConfig4P());
+        const is3d = options.renderer === '3d';
+        this.playerSeat = options.playerSeat;
+        const viewpoint = this.playerSeat ?? options.perspective ?? 0;
+        if (!Number.isInteger(viewpoint) || viewpoint < 0 || viewpoint >= gc.playerCount) {
+            throw new RangeError('Viewpoint must be a seat in this game');
+        }
+        const sidebar = options.sidebar ?? this.playerSeat === undefined;
+        const viewW = is3d ? l3.viewAreaWidth : lc.viewAreaSize;
+        const viewH = is3d ? l3.viewAreaHeight : lc.viewAreaSize;
+        const baseW = sidebar ? (is3d ? viewW + 60 : lc.contentWidth) : viewW;
+        const baseH = sidebar && !is3d ? lc.contentHeight : viewH;
+        this.display = { ...DEFAULT_DISPLAY_OPTIONS, ...options.display };
+        const el = typeof container === 'string' ? document.getElementById(container.replace(/^#/, '')) : container;
+        if (!el) throw new Error(`Container ${container} not found`);
         this.container = el;
-
-        // Start WASM initialization in background (non-blocking)
-        initWasm().catch(() => {});
-
-        this.container.innerHTML = '';
-        Object.assign(this.container.style, {
-            display: 'block',
-            maxWidth: '100%',
-            overflow: 'hidden',
-            backgroundColor: '#000',
-            margin: '0',
-            padding: '0',
-            border: 'none',
-            boxSizing: 'border-box',
-        });
 
         // Scrollable/Centering Container
         const scrollContainer = document.createElement('div');
@@ -59,7 +115,7 @@ export class LiveViewer {
             alignItems: 'flex-start',
             backgroundColor: '#000',
         });
-        this.container.appendChild(scrollContainer);
+        this.container.replaceChildren(scrollContainer);
 
         // Scale Wrapper
         const scaleWrapper = document.createElement('div');
@@ -78,8 +134,8 @@ export class LiveViewer {
             position: 'absolute',
             top: '0',
             left: '0',
-            width: `${lc.contentWidth}px`,
-            height: `${lc.contentHeight}px`,
+            width: `${baseW}px`,
+            height: `${baseH}px`,
             flexShrink: '0',
             transformOrigin: 'top left',
         });
@@ -87,10 +143,10 @@ export class LiveViewer {
 
         // View Area
         const viewArea = document.createElement('div');
-        viewArea.id = `${containerId}-board`;
+        if (el.id) viewArea.id = `${el.id}-board`;
         Object.assign(viewArea.style, {
-            width: `${lc.viewAreaSize}px`,
-            height: `${lc.viewAreaSize}px`,
+            width: `${viewW}px`,
+            height: `${viewH}px`,
             position: 'relative',
             backgroundColor: COLORS.boardBackground,
             boxShadow: '0 0 20px rgba(0,0,0,0.5)',
@@ -98,136 +154,152 @@ export class LiveViewer {
         });
         contentWrapper.appendChild(viewArea);
 
-        // Sidebar
-        const rightSidebar = document.createElement('div');
-        rightSidebar.id = 'controls';
-        Object.assign(rightSidebar.style, {
-            width: '40px',
-            backgroundColor: '#000000ff',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px',
-            padding: '10px 10px',
-            marginTop: '20px',
-            alignItems: 'center',
-            flexShrink: '0',
-            zIndex: '500',
-            height: 'auto',
-            borderRadius: '0 12px 12px 0',
-            marginLeft: '0px',
-        });
-        contentWrapper.appendChild(rightSidebar);
-
-        // Debug Panel
         this.debugPanel = document.createElement('div');
         this.debugPanel.className = 'debug-panel';
-        this.debugPanel.id = 'log-panel';
-        Object.assign(this.debugPanel.style, {
-            position: 'absolute',
-            top: '0',
-            left: '0',
-            width: '100%',
-            zIndex: '1000',
-        });
-        viewArea.appendChild(this.debugPanel);
+        this.overlay = document.createElement('div');
+        Object.assign(this.overlay.style, { position: 'absolute', inset: '0', zIndex: '100', pointerEvents: 'none' });
+        viewArea.appendChild(this.overlay);
 
-        // Helper to create buttons with SVG
-        const createBtn = (id: string, svgContent: string, tooltip: string): HTMLDivElement => {
-            const btn = document.createElement('div');
-            btn.id = id;
-            btn.className = 'icon-btn';
-            btn.title = tooltip;
-
-            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            svg.setAttribute('viewBox', '0 0 24 24');
-            svg.setAttribute('fill', 'none');
-            svg.setAttribute('stroke', 'currentColor');
-            svg.setAttribute('stroke-width', '1.5');
-            svg.style.width = '24px';
-            svg.style.height = '24px';
-            svg.innerHTML = svgContent;
-
-            btn.appendChild(svg);
-            return btn;
+        this.gameState = new GameState([], gc, options.players);
+        this.renderer = is3d ? new Renderer3D(viewArea, l3) : new Renderer2D(viewArea, lc);
+        this.renderer.viewpoint = viewpoint;
+        if (options.language && this.renderer.i18n) this.renderer.i18n.locale = options.language;
+        this.renderer.onHandTile = (element, tile) => {
+            const decision = this.decision;
+            const actionIndex = decision && discardIndex(decision.actions, tile);
+            if (decision && actionIndex !== undefined) bindDiscard(element, tile, decision.choose, actionIndex);
+            options.decorateTile?.(element, { ...tile, actionIndex });
         };
 
-        // Initialize with empty event list
-        this.gameState = new GameState([], gc);
-        this.renderer = new Renderer2D(viewArea, lc);
-
-        if (typeof options?.perspective === 'number') {
-            this.renderer.viewpoint = options.perspective;
+        this.controller = new LiveController(this);
+        if (sidebar) {
+            viewArea.appendChild(this.debugPanel);
+            const controls = document.createElement('div');
+            Object.assign(controls.style, {
+                width: '60px',
+                marginTop: '30px',
+                display: 'flex',
+                justifyContent: 'center',
+            });
+            const log = document.createElement('button');
+            log.type = 'button';
+            log.className = 'icon-btn';
+            log.title = 'Debug';
+            log.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">${ICON_EYE}</svg>`;
+            log.onclick = () => this.controller.toggleLog(log, this.debugPanel);
+            controls.appendChild(log);
+            contentWrapper.appendChild(controls);
+        }
+        if (this.playerSeat === undefined) {
+            this.renderer.onViewpointChange = (seat) => this.setViewpoint(seat);
+            if (options.keyboard !== false) this.disposers.push(this.controller.setupKeyboardControls(window));
         }
 
-        // Log toggle button
-        const btnLog = createBtn('btn-log', ICON_EYE, 'Debug');
-        btnLog.onclick = () => this.controller.toggleLog(btnLog, this.debugPanel);
-        rightSidebar.appendChild(btnLog);
-
-        // Initialize Controller
-        this.controller = new LiveController(this);
-        this.controller.setupKeyboardControls(window);
-
-        // Viewpoint change handler
-        this.renderer.onViewpointChange = (pIdx: number) => {
-            if (this.renderer.viewpoint !== pIdx) {
-                this.renderer.viewpoint = pIdx;
-                this.update();
-            }
-        };
-
-        // Resize logic
-        const baseW = lc.contentWidth;
-        const baseH = lc.contentHeight;
-
-        const resizeObserver = new ResizeObserver((entries) => {
-            for (const entry of entries) {
-                const availableW = entry.contentRect.width;
-                const availableH = window.innerHeight;
-                if (availableW === 0) continue;
-
-                const scale = Math.min(availableW / baseW, availableH / baseH, 1.0);
-
-                contentWrapper.style.transform = `scale(${scale})`;
-                scaleWrapper.style.width = `${Math.floor(baseW * scale)}px`;
-                scaleWrapper.style.height = `${Math.floor(baseH * scale)}px`;
-            }
-        });
-        resizeObserver.observe(this.container);
-
-        window.addEventListener('resize', () => {
-            const availableW = this.container.clientWidth;
-            const availableH = window.innerHeight;
-            const scale = Math.min(availableW / baseW, availableH / baseH, 1.0);
+        const fitBoard = () => {
+            if (this.disposed) return;
+            const width = options.availableWidth?.() ?? el.clientWidth;
+            const height = options.availableHeight?.() ?? window.innerHeight;
+            if (width <= 0 || height <= 0) return;
+            const scale = Math.min(width / baseW, height / baseH, options.maxScale ?? 1);
             contentWrapper.style.transform = `scale(${scale})`;
             scaleWrapper.style.width = `${Math.floor(baseW * scale)}px`;
             scaleWrapper.style.height = `${Math.floor(baseH * scale)}px`;
-        });
-
+        };
+        this.fit = fitBoard;
+        const observer = new ResizeObserver(fitBoard);
+        observer.observe(el);
+        window.addEventListener('resize', this.fit);
+        this.disposers.push(
+            () => observer.disconnect(),
+            () => window.removeEventListener('resize', this.fit),
+            () => scrollContainer.remove(),
+        );
+        fitBoard();
         this.updateImmediate();
+        initWasm()
+            .then(() => {
+                if (this.disposed || !this.gameState.cursor) return;
+                this.gameState.recomputeWaits();
+                this.update();
+            })
+            .catch(() => {});
     }
 
-    /**
-     * Push a single MJAI event and update the display.
-     */
-    pushEvent(event: MjaiEvent): void {
-        this.gameState.appendEvent(event);
+    getViewpoint(): number {
+        return this.renderer.viewpoint;
+    }
+
+    setViewpoint(seat: number): void {
+        if (this.disposed || this.playerSeat !== undefined || seat === this.getViewpoint()) return;
+        if (!Number.isInteger(seat) || seat < 0 || seat >= this.gameState.config.playerCount) {
+            throw new RangeError('Viewpoint must be a seat in this game');
+        }
+        this.decision = undefined;
+        this.renderer.viewpoint = seat;
+        this.update();
+        this.options.onViewpointChange?.(seat);
+    }
+
+    setLanguage(locale: Locale): void {
+        if (this.renderer.i18n) this.renderer.i18n.locale = locale;
         this.update();
     }
 
-    /**
-     * Push multiple MJAI events and update the display once.
-     */
-    pushEvents(events: MjaiEvent[]): void {
-        for (const event of events) {
-            this.gameState.appendEvent(event);
+    /** Detached snapshot, available synchronously even when rendering is batched. */
+    getState(): BoardState {
+        return structuredClone(this.gameState.getState());
+    }
+
+    /** Replace the entire feed at reconnect, rewind, or the start of a new match. */
+    reset(events: readonly MjaiEvent[] = []): void {
+        if (this.disposed) return;
+        this.decision = undefined;
+        this.gameState = new GameState([], this.gameState.config, this.options.players);
+        this.pushEvents(events);
+        this.update();
+    }
+
+    pushEvent(event: MjaiEvent): void {
+        this.pushEvents([event]);
+    }
+
+    pushEvents(events: readonly MjaiEvent[]): void {
+        if (this.disposed || !events.length) return;
+        this.decision = undefined;
+        for (const source of events) {
+            const event = liveEvent(source, this.gameState.config.playerCount, this.playerSeat);
+            if (event.type === 'start_game') {
+                this.gameState = new GameState([event], this.gameState.config, this.options.players);
+            } else {
+                this.gameState.appendEvent(event);
+            }
         }
         this.update();
     }
 
+    /** Install a one-shot decision. Bind the returned function to host buttons for calls etc. */
+    setDecision(decision: LiveDecision | null): ChooseAction {
+        this.decision = undefined;
+        this.update();
+        if (!decision || this.disposed) return () => false;
+        const seat = this.getViewpoint();
+        const actions = decision.actions.map(({ type, actor, pai, tsumogiri }) => ({ type, actor, pai, tsumogiri }));
+        const choose: ChooseAction = (index) => {
+            if (this.decision?.choose !== choose || this.getViewpoint() !== seat || !Number.isInteger(index))
+                return false;
+            const action = actions[index];
+            if (!action || (action.actor !== undefined && action.actor !== seat)) return false;
+            this.decision = undefined;
+            this.update();
+            decision.onChoose(index);
+            return true;
+        };
+        this.decision = { actions, choose };
+        return choose;
+    }
+
     update(): void {
-        if (!this.gameState || !this.renderer) return;
-        if (this._rafId) cancelAnimationFrame(this._rafId);
+        if (this.disposed || this._rafId) return;
         this._rafId = requestAnimationFrame(() => {
             this._rafId = 0;
             this.updateImmediate();
@@ -235,8 +307,21 @@ export class LiveViewer {
     }
 
     updateImmediate(): void {
-        if (!this.gameState || !this.renderer) return;
-        const state = this.gameState.getState();
-        this.renderer.render(state, this.debugPanel);
+        if (this.disposed) return;
+        if (this._rafId) cancelAnimationFrame(this._rafId);
+        this._rafId = 0;
+        this.renderer.render(
+            this.gameState.getState(),
+            this.debugPanel.parentElement ? this.debugPanel : undefined,
+            this.display,
+        );
+    }
+
+    destroy(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.decision = undefined;
+        if (this._rafId) cancelAnimationFrame(this._rafId);
+        for (const dispose of this.disposers.splice(0)) dispose();
     }
 }

@@ -4,7 +4,7 @@ export class InfoRenderer {
         index: number,
         viewpoint: number,
         currentActor: number,
-        onViewpointChange: (idx: number) => void,
+        onViewpointChange: ((idx: number) => void) | null,
         playerName?: string,
     ): HTMLElement {
         const infoBox = document.createElement('div');
@@ -39,12 +39,14 @@ export class InfoRenderer {
             infoBox.appendChild(bar);
         }
 
-        infoBox.onclick = (e) => {
-            e.stopPropagation(); // Prevent bubbling
-            if (onViewpointChange) {
+        if (onViewpointChange) {
+            infoBox.onclick = (e) => {
+                e.stopPropagation();
                 onViewpointChange(index);
-            }
-        };
+            };
+        } else {
+            infoBox.style.pointerEvents = 'none';
+        }
 
         return infoBox;
     }

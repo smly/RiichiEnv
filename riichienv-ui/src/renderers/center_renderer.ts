@@ -30,13 +30,16 @@ export class CenterRenderer {
             width: '200px',
             height: '200px',
             boxSizing: 'border-box',
-            cursor: 'pointer', // Added cursor pointer
+            cursor: onCenterClick ? 'pointer' : 'default',
         });
 
         center.onclick = (e) => {
             e.stopPropagation();
             if (onCenterClick) onCenterClick();
         };
+
+        // A live board has no dealer before the first deal.
+        if (!state.eventIndex) return center;
 
         // 1. Render Wind Labels (Corners)
         const pc = state.playerCount || 4;

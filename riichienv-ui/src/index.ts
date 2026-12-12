@@ -6,14 +6,22 @@ import { Viewer } from './viewer';
 import { Viewer3D } from './viewer_3d';
 
 export { Viewer, Viewer3D, LiveViewer, RiichiViewer };
+export type { GameConfig, LayoutConfig, LayoutConfig3D } from './config';
+export type { ChooseAction, HandTile, LiveDecision, LiveHandTile } from './live_input';
+export type { LiveViewerOptions } from './live_viewer';
+export type { DisplayOptions } from './renderers/board_presentation';
+export { TileRenderer } from './renderers/tile_renderer';
 export type {
+    BoardState,
     KyokuInfo,
     KyokuKeyEvent,
     KyokuPlayerAction,
     KyokuResult,
     KyokuSummary,
     KyokuWinner,
+    MjaiEvent,
     PlayerConfig,
+    PlayerState,
     ViewerEventMap,
     ViewerOptions,
     ViewerPosition,

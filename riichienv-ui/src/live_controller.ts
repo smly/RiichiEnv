@@ -14,7 +14,8 @@ export class LiveController {
     }
 
     setupKeyboardControls(target: HTMLElement | Window) {
-        target.addEventListener('keydown', (e: any) => {
+        const onKey = (e: Event) => {
+            if (!(e instanceof KeyboardEvent) || e.defaultPrevented) return;
             // In live mode, arrow keys change viewpoint instead of stepping
             if (e.key === 'ArrowRight') {
                 this.cycleViewpoint(1);
@@ -22,15 +23,16 @@ export class LiveController {
             if (e.key === 'ArrowLeft') {
                 this.cycleViewpoint(-1);
             }
-        });
+        };
+        target.addEventListener('keydown', onKey);
+        return () => target.removeEventListener('keydown', onKey);
     }
 
     private cycleViewpoint(delta: number) {
         const current = this.viewer.renderer.viewpoint;
         const pc = this.viewer.gameState.config.playerCount;
         const next = (current + delta + pc) % pc;
-        this.viewer.renderer.viewpoint = next;
-        this.viewer.update();
+        this.viewer.setViewpoint(next);
     }
 
     toggleLog(btn: HTMLElement, panel: HTMLElement) {

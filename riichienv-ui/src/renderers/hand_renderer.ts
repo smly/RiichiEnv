@@ -1,3 +1,4 @@
+import type { IRenderer } from './renderer_interface';
 import { relativeSeat } from './seat_position';
 import { TileRenderer } from './tile_renderer';
 
@@ -10,6 +11,7 @@ export class HandRenderer {
         hasDraw?: boolean,
         dahaiAnim?: { insertIdx: number; tsumogiri: boolean },
         shouldAnimate: boolean = true,
+        onHandTile?: IRenderer['onHandTile'],
     ): HTMLElement {
         // Hand & Melds Area
         const handArea = document.createElement('div');
@@ -89,6 +91,12 @@ export class HandRenderer {
                 }
             }
 
+            onHandTile?.(tDiv, {
+                seat: playerIndex,
+                index: idx,
+                pai: t,
+                drawn: isSeparated && idx === hand.length - 1,
+            });
             tilesDiv.appendChild(tDiv);
         });
         handArea.appendChild(tilesDiv);

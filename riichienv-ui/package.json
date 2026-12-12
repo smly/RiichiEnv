@@ -4,22 +4,26 @@
   "description": "Replay viewer and live game visualizer for RiichiEnv",
   "main": "dist/viewer.js",
   "module": "dist/viewer.esm.js",
+  "types": "dist/types/index.d.ts",
+  "files": ["dist/viewer.js", "dist/viewer.esm.js", "dist/types", "!dist/types/tiles.d.ts", "!dist/types/wasm"],
   "exports": {
     ".": {
+      "types": "./dist/types/index.d.ts",
       "import": "./dist/viewer.esm.js"
     }
   },
   "scripts": {
     "build:wasm": "bash scripts/build-wasm.sh",
     "build:tiles": "node scripts/gen_tiles.js",
-    "build:bundle": "esbuild src/index.ts --bundle --minify --outfile=dist/viewer.js --format=iife --loader:.wasm=binary",
-    "build:esm": "esbuild src/index.ts --bundle --minify --outfile=dist/viewer.esm.js --format=esm --loader:.wasm=binary",
+    "build:bundle": "esbuild src/index.ts --target=es2020 --bundle --minify --outfile=dist/viewer.js --format=iife --loader:.wasm=binary",
+    "build:types": "tsc -p tsconfig.types.json",
+    "build:esm": "esbuild src/index.ts --target=es2020 --bundle --minify --outfile=dist/viewer.esm.js --format=esm --loader:.wasm=binary",
     "build:compress": "node scripts/compress.js",
     "build:copy": "cp dist/viewer.js.gz ../src/riichienv/visualizer/assets/viewer.js.gz",
-    "build": "npm run build:wasm && npm run build:tiles && npm run build:bundle && npm run build:esm && npm run build:compress && npm run build:copy",
-    "build:no-wasm": "npm run build:tiles && npm run build:bundle && npm run build:esm && npm run build:compress && npm run build:copy",
-    "watch": "esbuild src/index.ts --bundle --outfile=dist/viewer.js --format=iife --loader:.wasm=binary --global-name=RiichiEnvViewer --watch",
-    "dev": "esbuild src/index.ts --bundle --outfile=dist/viewer.js --format=iife --loader:.wasm=binary --servedir=.",
+    "build": "npm run build:wasm && npm run build:no-wasm",
+    "build:no-wasm": "npm run build:tiles && npm run build:bundle && npm run build:esm && npm run build:types && npm run build:compress && npm run build:copy",
+    "watch": "esbuild src/index.ts --target=es2020 --bundle --outfile=dist/viewer.js --format=iife --loader:.wasm=binary --global-name=RiichiEnvViewer --watch",
+    "dev": "esbuild src/index.ts --target=es2020 --bundle --outfile=dist/viewer.js --format=iife --loader:.wasm=binary --servedir=.",
     "typecheck": "tsc --noEmit",
     "lint": "biome check src/",
     "lint:fix": "biome check src/ --fix",
@@ -33,6 +37,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.4.6",
     "esbuild": "^0.28.2",
+    "jsdom": "^26.1.0",
     "sharp": "^0.35.4",
     "text-to-svg": "^3.1.5",
     "typescript": "^5.9.3",
