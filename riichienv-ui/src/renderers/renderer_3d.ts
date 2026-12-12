@@ -71,8 +71,8 @@ export class Renderer3D implements IRenderer {
         const flipped = tileId === 'back' || tileId === '?';
         el.style.transformStyle = 'preserve-3d';
         el.classList.toggle('tile-face-down', flipped);
+        el.setAttribute('role', 'img');
         el.setAttribute('aria-label', flipped ? this.i18n.text('Hidden tile') : tileId);
-        el.title = flipped ? this.i18n.text('Hidden tile') : tileId;
         this.pendingBodies.set(el, { element: el, width: w, height: h, depth, radius, edge, flipped, overlays: [] });
         // Overlap the bitmap rim slightly: two separately antialiased edges
         // otherwise expose a hairline of the blue tabletop between them.
@@ -427,7 +427,8 @@ export class Renderer3D implements IRenderer {
         markers.forEach((marker) => {
             const tile = document.createElement('div');
             tile.className = `dora-marker${marker === 'back' ? ' tile-face-down' : ''}`;
-            tile.title = marker === 'back' ? this.i18n.text('Unrevealed indicator') : marker;
+            tile.setAttribute('role', 'img');
+            tile.setAttribute('aria-label', marker === 'back' ? this.i18n.text('Unrevealed indicator') : marker);
             tile.style.width = `${this.layout.tileSizes.doraTile[0]}px`;
             tile.style.height = `${this.layout.tileSizes.doraTile[1]}px`;
             tile.appendChild(TileRenderer.getTileElement(marker));
@@ -886,8 +887,10 @@ export class Renderer3D implements IRenderer {
             tDiv.className = 'own-tile-3d';
             tDiv.style.width = `${tw}px`;
             tDiv.style.height = `${th}px`;
-            tDiv.title = t;
-            tDiv.classList.toggle('tile-face-down', t === '?' || t === 'back');
+            const hidden = t === '?' || t === 'back';
+            tDiv.setAttribute('role', 'img');
+            tDiv.setAttribute('aria-label', hidden ? this.i18n.text('Hidden tile') : t);
+            tDiv.classList.toggle('tile-face-down', hidden);
             tDiv.appendChild(TileRenderer.getTileElement(t === '?' ? 'back' : t));
 
             // Tsumo tile separation
@@ -957,6 +960,7 @@ export class Renderer3D implements IRenderer {
         avatarImg.src = state.playerAvatars[playerIdx] || playerAvatar(name);
         avatarImg.className = 'avatar-img';
         avatarImg.alt = '';
+        avatarImg.draggable = false;
         avatar.appendChild(avatarImg);
         panel.appendChild(avatar);
 

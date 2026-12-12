@@ -204,6 +204,19 @@ it('accepts actions without tsumogiri and invalidates selections on cancel or vi
     expect(next(1)).toBe(false);
 });
 
+it('keeps 3D tile labels accessible without native tooltips or board selection', () => {
+    const viewer = mount({ renderer: '3d', playerSeat: 2 });
+    viewer.pushEvents([...history, { type: 'dahai', actor: 2, pai: '5m', tsumogiri: true }]);
+    viewer.updateImmediate();
+    const scene = viewer.container.querySelector('.scene-3d')!;
+    expect(getComputedStyle(scene).userSelect).toBe('none');
+    expect(scene.querySelector('.own-tile-3d')?.getAttribute('aria-label')).toBe('1m');
+    expect(scene.querySelector('.dora-marker')?.getAttribute('aria-label')).toBe('1s');
+    expect(scene.querySelector('.table-tile')?.getAttribute('aria-label')).toBe('5m');
+    expect(scene.querySelector(':is(.own-tile-3d, .dora-marker, .table-tile, .opp-tile)[title]')).toBeNull();
+    expect(scene.querySelector<HTMLImageElement>('.avatar-img')?.draggable).toBe(false);
+});
+
 it.each([3, 4] as const)('keeps English 2D counters on one line for %i players', (playerCount) => {
     const viewer = mount({ renderer: '2d', playerCount, language: 'en' });
     viewer.pushEvent({ ...deal, honba: 0, kyotaku: 2, tehais: deal.tehais.slice(0, playerCount) });
