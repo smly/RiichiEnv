@@ -1,10 +1,14 @@
+import type { I18n } from '../i18n/index';
+import { TileRenderer } from './tile_renderer';
+
 export class InfoRenderer {
     static renderPlayerInfo(
-        _player: any,
+        kitaCount: number,
         index: number,
         viewpoint: number,
         currentActor: number,
-        onViewpointChange: (idx: number) => void,
+        onViewpointChange: ((idx: number) => void) | null,
+        i18n: I18n,
         playerName?: string,
     ): HTMLElement {
         const infoBox = document.createElement('div');
@@ -16,7 +20,8 @@ export class InfoRenderer {
         // Positioning: Absolute relative to pDiv
         Object.assign(infoBox.style, {
             position: 'absolute',
-            top: '30px',
+            // Leave the third discard row free to extend past six tiles.
+            top: kitaCount > 0 ? '10px' : '30px',
             left: '50%',
             transform: 'translateX(140px)',
             marginLeft: '0',
@@ -32,6 +37,16 @@ export class InfoRenderer {
         nameDiv.textContent = playerName || `Player${index}`;
         infoBox.appendChild(nameDiv);
 
+        if (kitaCount > 0) {
+            const kita = document.createElement('div');
+            kita.className = 'kita-display-2d';
+            kita.setAttribute('role', 'img');
+            kita.setAttribute('aria-label', `${i18n.call('kita')} ×${kitaCount}`);
+            kita.appendChild(TileRenderer.getTileElement('N'));
+            if (kitaCount > 1) kita.append(`×${kitaCount}`);
+            infoBox.appendChild(kita);
+        }
+
         // Blinking Bar for Active Player
         if (index === currentActor) {
             const bar = document.createElement('div');
@@ -39,12 +54,14 @@ export class InfoRenderer {
             infoBox.appendChild(bar);
         }
 
-        infoBox.onclick = (e) => {
-            e.stopPropagation(); // Prevent bubbling
-            if (onViewpointChange) {
+        if (onViewpointChange) {
+            infoBox.onclick = (e) => {
+                e.stopPropagation();
                 onViewpointChange(index);
-            }
-        };
+            };
+        } else {
+            infoBox.style.pointerEvents = 'none';
+        }
 
         return infoBox;
     }

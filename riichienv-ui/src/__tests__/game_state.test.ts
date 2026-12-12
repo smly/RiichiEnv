@@ -769,3 +769,61 @@ describe('GameState', () => {
         });
     });
 });
+
+describe.each(['?', 'back'])('single-seat MJAI (%s)', (hidden) => {
+    function start(count = 4) {
+        const gs = new GameState([], count === 3 ? createGameConfig3P() : undefined);
+        gs.appendEvent(
+            makeStartKyoku({
+                tehais: Array.from({ length: count }, () => Array(13).fill(hidden)),
+                scores: gs.config.defaultScores,
+            }),
+        );
+        return gs;
+    }
+
+    it('spends concealed tiles on discards, calls and added kans without exposing waits', () => {
+        const gs = start();
+        gs.appendEvent({ type: 'tsumo', actor: 0, pai: hidden });
+        gs.appendEvent({ type: 'dahai', actor: 0, pai: '5pr', meta: { waits: ['N'] } });
+        expect(gs.current.players[0].hand).toHaveLength(13);
+        expect(gs.current.players[0].waits).toBeUndefined();
+        gs.appendEvent({ type: 'pon', actor: 1, target: 0, pai: '5pr', consumed: ['5p', '5p'] });
+        expect(gs.current.players[1].hand).toHaveLength(11);
+        expect(gs.current.players[0].discards).toHaveLength(0);
+        gs.appendEvent({ type: 'dahai', actor: 1, pai: '7s' });
+        gs.appendEvent({ type: 'tsumo', actor: 1, pai: hidden });
+        gs.appendEvent({ type: 'kakan', actor: 1, pai: '5p' });
+        expect(gs.current.players[1].hand).toHaveLength(10);
+        expect(gs.current.players[1].melds[0].tiles).toEqual(['5p', '5p', '5pr', '5p']);
+    });
+
+    it.each(['chi', 'ankan', 'daiminkan'])('spends the consumed tiles on %s', (type) => {
+        const gs = start();
+        const consumed = type === 'chi' ? ['2m', '3m'] : Array(type === 'ankan' ? 4 : 3).fill('1m');
+        gs.appendEvent({ type, actor: 1, target: 0, pai: '1m', consumed });
+        expect(gs.current.players[1].hand).toEqual(Array(13 - consumed.length).fill(hidden));
+    });
+
+    it('tracks sanma kita, replacement draw and explicit draw reveals', () => {
+        const gs = start(3);
+        gs.appendEvent({ type: 'tsumo', actor: 0, pai: hidden });
+        gs.appendEvent({ type: 'kita', actor: 0 });
+        gs.appendEvent({ type: 'tsumo', actor: 0, pai: hidden });
+        expect(gs.current.players[0].kitaCount).toBe(1);
+        expect(gs.current.players[0].hand).toHaveLength(14);
+        gs.appendEvent({ type: 'dahai', actor: 0, pai: 'E', tsumogiri: true });
+        const hand = ['9s', '1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', 'E', 'E', 'S', 'S'];
+        gs.appendEvent({ type: 'ryukyoku', tehais: [hand, [], null] });
+        expect(gs.current.players[0].hand).toEqual([...hand.slice(1, 9), '9s', ...hand.slice(9)]);
+        expect(gs.current.players[1].hand).toEqual(Array(13).fill(hidden));
+        expect(gs.current.players[2].hand).toHaveLength(13);
+    });
+
+    it('spends a known copy before a hidden one and never guesses hidden waits', () => {
+        const gs = start();
+        gs.appendEvent({ type: 'tsumo', actor: 1, pai: '5pr' });
+        gs.appendEvent({ type: 'dahai', actor: 1, pai: '5pr', tsumogiri: true });
+        expect(gs.current.players[1].hand).toEqual(Array(13).fill(hidden));
+    });
+});

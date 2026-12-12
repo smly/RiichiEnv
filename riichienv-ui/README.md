@@ -23,7 +23,7 @@ A standalone, web-based UI for RiichiEnv featuring 2D/3D replay viewers and a li
 - `assets/tile-art/tiles.png`, `tiles-unlabeled.png`, `tiles.json`: Tile atlases with/without corner labels and their shared tile positions.
 - `scripts/`: Build scripts (`gen_tiles.js`, `gen_sprite.js`, `build-wasm.sh`, `compress.js`).
 - `dist/viewer.js`: Bundled IIFE format (registers globals on `window`).
-- `dist/viewer.esm.js`: Bundled ESM format.
+- `dist/viewer.esm.js`: Bundled ESM format with TypeScript declarations in `dist/types/`.
 - `dist/viewer.js.gz`: Gzip-compressed version for the Python package.
 
 ## Prerequisites
@@ -105,17 +105,108 @@ new RiichiEnvViewer('container-id', events);
 
 ### LiveViewer
 
-The `LiveViewer` class supports real-time game visualization by accepting events incrementally:
+Use one `LiveViewer` per board. The host owns the connection, event order, legal
+actions and AI. The viewer applies confirmed MJAI events, renders the current
+position and reports the selected action index. After building, open the
+[short interactive example](demos/live.html) or watch a full RiichiLab match
+with [four players](demos/riichilab.html?players=4) or
+[three players](demos/riichilab.html?players=3). See the
+[demo controls and game sources](demos/README.md#riichilab-replays).
 
-```typescript
-import { LiveViewer } from 'riichienv-ui';
+#### Watch a single seat
 
-const viewer = new LiveViewer(container, { viewpoint: 0 });
-viewer.pushEvent({ type: 'start_kyoku', ... });
-viewer.pushEvent({ type: 'tsumo', ... });
+```ts
+import { LiveViewer, type MjaiEvent } from 'riichienv-ui';
+
+const viewer = new LiveViewer('table', {
+    playerSeat: 2,        // fixed, zero-based absolute seat
+    playerCount: 4,       // use 3 for sanma
+    renderer: '3d',       // '2d' by default
+    language: 'ja',
+    display: { showWaits: false, showTileLabels: true },
+});
+
+function reconnect(history: MjaiEvent[]) {
+    viewer.reset(history);
+}
+function receive(events: MjaiEvent[]) {
+    viewer.pushEvents(events);
+}
 ```
 
-When WASM is loaded, wait tiles are automatically calculated in the browser for hands without pre-computed `meta.waits`.
+- Supply plain MJAI objects in order. Start with optional `start_game` (names)
+  and a `start_kyoku` including scores, dealer, dora marker and seat-indexed
+  `tehais`. Include every draw, using `?` or `back` for unknown tiles. Public
+  discards, calls, kans and kita still consume hidden tiles. A `ryukyoku`
+  may reveal hands via nonempty entries of `tehais`.
+- Use `pushEvent(event)` or `pushEvents(events)` for **new** events. A new
+  `start_game` starts a fresh game. For a full prefix (including a cumulative
+  observation), call `reset(history)` to replace the previous feed. `reset()`
+  clears the board. `getState()` returns a detached snapshot immediately.
+  The next animation frame renders the latest state. Pace events in the host
+  to show intermediate animations.
+- `playerSeat` locks buttons, arrow keys and `setViewpoint`. It masks opponent
+  deals, draws and discard waits before storage. **Send only authorized data
+  from the server.** Other fields such as result reveals and custom metadata
+  can still contain private information. Mount a new viewer for a different
+  seat's feed.
+- For a rotatable board, omit `playerSeat` and use `perspective` for the initial
+  seat. Use `getViewpoint()`, `setViewpoint(seat)` and the `onViewpointChange`
+  option to synchronize the host. `keyboard: false` reserves arrow keys for the
+  app. The debug sidebar defaults to off for fixed seats and on otherwise.
+
+#### Accept human input
+
+Call `setDecision` after pushing the events for a decision. Without a decision
+the board is read-only. The following helper uses the same viewer and lets the
+host label each choice, including different ways to call the same discard.
+
+```ts
+function promptPlayer(actions: MjaiEvent[], labels: string[], send: (index: number) => void) {
+    viewer.overlay.replaceChildren();
+    const choose = viewer.setDecision({
+        actions,
+        onChoose(index) {
+            viewer.overlay.replaceChildren();
+            send(index);
+        },
+    });
+
+    actions.forEach((action, index) => {
+        if (action.type === 'dahai') return; // handled by the closed hand
+        const button = document.createElement('button');
+        button.textContent = labels[index];
+        button.style.pointerEvents = 'auto';
+        button.onclick = () => choose(index);
+        viewer.overlay.appendChild(button);
+    });
+}
+```
+
+- Pass legal MJAI actions in server order. For wrappers such as
+  `{ kind, mjai }`, use `actions.map(a => a.mjai)`. The original zero-based
+  index identifies the choice, including `none`, `reach`, calls and `hora`.
+  Supply `tsumogiri` on `dahai` to distinguish a drawn copy from a held copy.
+  An omitted flag matches either. The first matching action wins, with an
+  explicit match preferred. Red fives retain their MJAI spelling.
+- Clicking a legal tile or pressing Enter or Space on it uses the same one-shot
+  choice as `choose(index)`. Selection leaves the board unchanged until the
+  host pushes confirmed events. Replacing or cancelling the decision
+  (`setDecision(null)`), receiving an event, changing viewpoint, resetting or
+  destroying invalidates old callbacks. Stale or invalid calls return `false`.
+  Remove host controls on cancellation and reissue the decision if needed.
+- `viewer.overlay` stays mounted across draws and resets and scales with the
+  table. The host owns its contents. Set `display.showResults` to `false` for
+  custom result dialogs. Use the exported `TileRenderer.getTileElement(pai)`
+  for tile artwork inside your buttons after mounting the viewer.
+- For hints, pass `decorateTile(element, { seat, index, pai, drawn, actionIndex })`
+  in the constructor. It runs for each closed tile of the bottom hand on
+  every render. `index` is display order, and `actionIndex` is undefined
+  when the tile cannot be discarded. Call `viewer.update()` when hints change.
+- The constructor accepts an element or ID. `availableWidth` and
+  `availableHeight` are callbacks returning pixels, defaulting to container
+  width and window height. `maxScale` defaults to 1. Use `fit()` when external
+  layout constraints change and `destroy()` when unmounting.
 
 ## Validation
 

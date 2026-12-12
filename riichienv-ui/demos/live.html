@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一人視点の対局デモ | RiichiEnv</title>
+<style>
+    body { margin: 0; background: #081f1b; color: #f2f6f4; font: 16px system-ui, sans-serif; }
+    main { max-width: 1280px; margin: auto; }
+    header { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px; }
+    header strong { margin-right: auto; }
+    header a { color: #ffda83; text-underline-offset: 3px; }
+    header button, select, .choices button {
+        font: inherit; padding: 7px 12px; background: #163c36; color: inherit;
+        border: 1px solid #63867f; border-radius: 6px; cursor: pointer;
+    }
+    .choices { position: absolute; bottom: 23%; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; }
+    .choices button { pointer-events: auto; font-size: 26px; min-width: 130px; }
+    .choices button:first-child { background: #f8d878; color: #102621; }
+    #status { margin: 0; padding: 12px; text-align: center; }
+</style>
+<main>
+    <header>
+        <strong>一人視点の対局デモ</strong>
+        <a href="riichilab.html?players=4">四麻の牌譜</a>
+        <a href="riichilab.html?players=3">三麻の牌譜</a>
+        <select id="mode" aria-label="モード">
+            <option value="play">対局</option>
+            <option value="watch">観戦</option>
+        </select>
+        <select id="renderer" aria-label="表示">
+            <option value="3d">3D</option>
+            <option value="2d">2D</option>
+        </select>
+        <button id="restart">最初から</button>
+    </header>
+    <div id="board"></div>
+    <p id="status" role="status"></p>
+</main>
+<script src="../dist/viewer.js"></script>
+<script type="module">
+    const LiveViewer = window.RiichiEnvLiveViewer;
+
+    // Short scripted feed. A real host gets both events and legal actions from its engine.
+    const seat = 2;
+    const hand = ['1m', '2m', '3m', '5mr', '6m', '2p', '3p', '5p', '4s', '5s', '6s', 'P', 'P'];
+    const hidden = Array(13).fill('?');
+    const history = [
+        { type: 'start_game', names: ['対面', '上家', 'あなた', '下家'] },
+        { type: 'start_kyoku', bakaze: 'E', kyoku: 2, oya: 1, dora_marker: '2s',
+          scores: [25000, 25000, 25000, 25000], tehais: [hidden, hidden, hand, hidden] },
+        { type: 'tsumo', actor: 1, pai: '?' },
+        { type: 'dahai', actor: 1, pai: 'P', tsumogiri: false },
+    ];
+    const draw = { type: 'tsumo', actor: seat, pai: '5p' };
+    const pon = { type: 'pon', actor: seat, target: 1, pai: 'P', consumed: ['P', 'P'] };
+    const mode = document.querySelector('#mode');
+    const renderer = document.querySelector('#renderer');
+    const status = document.querySelector('#status');
+    const choices = document.createElement('div');
+    choices.className = 'choices';
+    if (window.innerWidth < 700) renderer.value = '2d';
+    let viewer;
+    let timer;
+
+    function start() {
+        clearInterval(timer);
+        choices.replaceChildren();
+        viewer.reset(history);
+        if (mode.value === 'watch') {
+            status.textContent = '観戦中 · 上家が白を打ちました';
+            const events = [draw, { type: 'dahai', actor: seat, pai: '5p', tsumogiri: true },
+                { type: 'tsumo', actor: 3, pai: '?' }, { type: 'dahai', actor: 3, pai: 'E', tsumogiri: false }];
+            timer = setInterval(() => {
+                viewer.pushEvent(events.shift());
+                status.textContent = events.length ? '観戦中' : '観戦サンプル終了';
+                if (!events.length) clearInterval(timer);
+            }, 900);
+            return;
+        }
+
+        status.textContent = '上家の白をポンしますか？';
+        const choose = viewer.setDecision({
+            actions: [pon, { type: 'none' }],
+            onChoose(index) {
+                choices.replaceChildren();
+                viewer.pushEvent(index === 0 ? pon : draw);
+                const tiles = viewer.getState().players[seat].hand;
+                const actions = tiles.map((pai, i) => ({
+                    type: 'dahai', actor: seat, pai, tsumogiri: index === 1 && i === tiles.length - 1,
+                }));
+                status.textContent = '手牌から捨てる牌を選んでください';
+                viewer.setDecision({ actions, onChoose(i) {
+                    viewer.pushEvent(actions[i]);
+                    status.textContent = (actions[i].tsumogiri ? 'ツモ切り' : '手出し') + ' · ' + actions[i].pai + '　対局サンプル終了';
+                } });
+            },
+        });
+        ['ポン', 'スキップ'].forEach((label, i) => {
+            const button = document.createElement('button');
+            button.textContent = label;
+            button.onclick = () => choose(i);
+            choices.appendChild(button);
+        });
+    }
+
+    function mount() {
+        viewer?.destroy();
+        viewer = new LiveViewer('board', {
+            renderer: renderer.value, playerSeat: seat,
+            availableHeight: () => window.innerHeight - 140,
+            display: { showWaits: false },
+        });
+        viewer.overlay.appendChild(choices);
+        start();
+    }
+    document.querySelector('#restart').onclick = mode.onchange = start;
+    renderer.onchange = mount;
+    mount();
+</script>
+</html>

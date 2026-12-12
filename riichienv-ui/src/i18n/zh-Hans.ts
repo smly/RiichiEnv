@@ -88,6 +88,7 @@ export const zhHans: Messages = {
     'Turn: {name}': '轮到：{name}',
     'View from {name}': '切换至{name}的视角',
     '{honba} honba / {kyotaku} riichi sticks': '{honba} 本场 / 供托 {kyotaku}',
+    tableCounters: '{honba} 本场 / 供托 {kyotaku}',
     'Wait:': '待牌：',
     'Replay controls': '回放控制',
     'Previous step (←)': '上一步（←）',

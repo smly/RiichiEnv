@@ -30,13 +30,16 @@ export class CenterRenderer {
             width: '200px',
             height: '200px',
             boxSizing: 'border-box',
-            cursor: 'pointer', // Added cursor pointer
+            cursor: onCenterClick ? 'pointer' : 'default',
         });
 
         center.onclick = (e) => {
             e.stopPropagation();
             if (onCenterClick) onCenterClick();
         };
+
+        // A live board has no dealer before the first deal.
+        if (!state.eventIndex) return center;
 
         // 1. Render Wind Labels (Corners)
         const pc = state.playerCount || 4;
@@ -226,21 +229,27 @@ export class CenterRenderer {
 
         // Row 2: Text "{honba}, {kyotaku}"
         const row2 = document.createElement('div');
-        row2.innerText = i18n.text('{honba} honba / {kyotaku} riichi sticks', {
-            honba: state.honba,
-            kyotaku: state.kyotaku,
-        });
+        const counts = { honba: state.honba, kyotaku: state.kyotaku };
+        const description = i18n.text('{honba} honba / {kyotaku} riichi sticks', counts);
+        row2.className = 'table-counters-2d';
+        row2.textContent = i18n.text('tableCounters', counts);
+        row2.setAttribute('role', 'img');
+        row2.setAttribute('aria-label', description);
+        row2.title = description;
         Object.assign(row2.style, {
-            fontSize: '1.2em',
+            fontSize: '15px',
+            lineHeight: '20px',
+            whiteSpace: 'nowrap',
             fontWeight: 'bold',
             color: 'white',
             marginBottom: '8px',
-            fontFamily: 'monospace',
+            fontVariantNumeric: 'tabular-nums',
         });
         contentContainer.appendChild(row2);
 
         // Row 3: Dora Tiles
         const row3 = document.createElement('div');
+        row3.className = 'dora-tiles';
         Object.assign(row3.style, {
             display: 'flex',
             gap: '2px',

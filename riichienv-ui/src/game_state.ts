@@ -10,10 +10,22 @@ import {
 } from './wasm/bridge';
 import { isWasmReady } from './wasm/loader';
 
+export function isHiddenTile(tile: string): boolean {
+    return tile === '?' || tile === 'back';
+}
+
+/** A public action reveals the tile spent, even when its former slot was hidden. */
+function takeTile(hand: string[], tile: string): number {
+    let index = hand.indexOf(tile);
+    if (index < 0) index = hand.findIndex(isHiddenTile);
+    if (index >= 0) hand.splice(index, 1);
+    return index;
+}
+
 // Helper to sort hand (simple alphanumeric sort for now, ideally strictly by tile order)
 const sortHand = (hand: string[]) => {
     const order = (t: string) => {
-        if (t === 'back') return 9999;
+        if (isHiddenTile(t)) return 9999;
 
         let suit = '';
         let num = 0;
@@ -261,7 +273,7 @@ export class GameState {
     }
 
     /** Recompute waits for all players at the current position (after replay). */
-    private recomputeWaits(): void {
+    recomputeWaits(): void {
         if (!isWasmReady()) return;
         const pc = this.config.playerCount;
         for (let i = 0; i < pc; i++) {
@@ -285,6 +297,7 @@ export class GameState {
                 drawPhase && p.hand.length === expectedLen + 1 && p.hand[p.hand.length - 1] === p.lastDrawnTile
                     ? p.hand.slice(0, -1)
                     : p.hand;
+            if (waitingHand.some(isHiddenTile)) continue;
             const tileIds = waitingHand.map((t) => mjaiToTileId(t)).filter((id): id is number => id !== null);
             if (tileIds.length === expectedLen) {
                 const waits34 = calculateWaits(tileIds, meldInputs);
@@ -402,6 +415,7 @@ export class GameState {
         this.processEvent(event);
         this.cursor++;
         this.current.eventIndex = this.cursor;
+        if (event.type === 'start_kyoku') this.recomputeWaits();
     }
 
     reset() {
@@ -472,7 +486,7 @@ export class GameState {
             case 'start_kyoku':
                 this.current.round = this.getRoundIndex(e);
                 this.current.honba = e.honba || 0;
-                this.current.kyotaku = e.kyotaku || 0;
+                this.current.kyotaku = e.kyotaku ?? e.kyoutaku ?? 0;
                 this.current.doraMarkers = [e.dora_marker];
                 this.current.currentActor = e.oya;
                 this.current.wallRemaining = this.config.initialWallRemaining;
@@ -510,12 +524,7 @@ export class GameState {
                 if (e.actor !== undefined && e.pai) {
                     const p = this.current.players[e.actor];
                     const cond = this.current.conditions;
-                    const discardIdx = p.hand.indexOf(e.pai);
-                    // Note: discardIdx might be -1 if not found (shouldn't happen in valid)
-
-                    if (discardIdx >= 0) {
-                        p.hand.splice(discardIdx, 1);
-                    }
+                    const discardIdx = takeTile(p.hand, e.pai);
                     p.hand = sortHand(p.hand);
 
                     // Find insert index of last drawn tile if te-dashi
@@ -576,7 +585,7 @@ export class GameState {
                     // WASM-first waits computation with melds
                     // Skip expensive WASM calls during bulk replay (jumpTo)
                     p.waits = undefined;
-                    if (!this._isReplaying) {
+                    if (!this._isReplaying && !p.hand.some(isHiddenTile)) {
                         if (isWasmReady()) {
                             const tileIds = p.hand
                                 .map((t) => mjaiToTileId(t))
@@ -604,17 +613,15 @@ export class GameState {
 
             case 'pon':
             case 'chi':
+            case 'kan':
             case 'daiminkan':
                 if (e.actor !== undefined && e.target !== undefined && e.pai && e.consumed) {
                     const p = this.current.players[e.actor];
-                    e.consumed.forEach((t) => {
-                        const idx = p.hand.indexOf(t);
-                        if (idx >= 0) p.hand.splice(idx, 1);
-                    });
+                    for (const tile of e.consumed) takeTile(p.hand, tile);
 
                     // Add meld
                     p.melds.push({
-                        type: e.type,
+                        type: e.type === 'kan' ? 'daiminkan' : e.type,
                         tiles: [...e.consumed, e.pai],
                         from: e.target,
                     });
@@ -637,7 +644,7 @@ export class GameState {
                     const cond = this.current.conditions;
                     cond.callsMade = true;
                     cond.ippatsu = Array(this.config.playerCount).fill(false);
-                    if (e.type === 'daiminkan') {
+                    if (e.type === 'daiminkan' || e.type === 'kan') {
                         cond.afterKan = true;
                     }
                 }
@@ -646,10 +653,7 @@ export class GameState {
             case 'ankan': // Closed Kan
                 if (e.actor !== undefined && e.consumed) {
                     const p = this.current.players[e.actor];
-                    e.consumed.forEach((t) => {
-                        const idx = p.hand.indexOf(t);
-                        if (idx >= 0) p.hand.splice(idx, 1);
-                    });
+                    for (const tile of e.consumed) takeTile(p.hand, tile);
                     p.melds.push({
                         type: e.type,
                         tiles: e.consumed, // all 4 tiles
@@ -666,14 +670,12 @@ export class GameState {
                 break;
 
             case 'kakan': // Added Kan
-                if (e.actor !== undefined && e.pai && e.consumed) {
+                if (e.actor !== undefined && e.pai) {
                     const p = this.current.players[e.actor];
-                    // MJAI spec: kakan event has pai (added tile) and consumed (array with just that tile)
                     const addedTile = e.pai;
 
                     // Remove from hand
-                    const idx = p.hand.indexOf(addedTile);
-                    if (idx >= 0) p.hand.splice(idx, 1);
+                    takeTile(p.hand, addedTile);
 
                     // Find generic version for matching (ignore red/0)
                     const normalize = (t: string) => t.replace('0', '5').replace('r', '');
@@ -712,11 +714,7 @@ export class GameState {
                     // Always count kita for scoring context, even if hand reconstruction misses N.
                     p.kitaCount++;
 
-                    // Remove 'N' tile from hand when available (fully-observed logs).
-                    const idx = p.hand.indexOf('N');
-                    if (idx >= 0) {
-                        p.hand.splice(idx, 1);
-                    } else {
+                    if (takeTile(p.hand, 'N') < 0) {
                         console.warn('[GameState] Kita: Could not find N tile in hand for player', e.actor);
                     }
 
@@ -764,6 +762,18 @@ export class GameState {
                 if (e.type === 'hora' && e.actor !== undefined) {
                     const cond = this.current.conditions;
                     const isTsumo = e.actor === e.target;
+                    const winner = this.current.players[e.actor];
+                    // A public winning tile replaces the concealed draw already in the hand.
+                    if (
+                        isTsumo &&
+                        e.pai &&
+                        !isHiddenTile(e.pai) &&
+                        winner.lastDrawnTile &&
+                        isHiddenTile(winner.lastDrawnTile)
+                    ) {
+                        winner.hand[winner.hand.length - 1] = e.pai;
+                        winner.lastDrawnTile = e.pai;
+                    }
                     e._horaConditions = {
                         ippatsu: cond.ippatsu[e.actor],
                         rinshan: isTsumo && cond.afterKan,
@@ -773,8 +783,16 @@ export class GameState {
                         wallRemaining: this.current.wallRemaining,
                     };
                 }
-                if (e.scores) {
-                    this.current.players.forEach((p, i) => (p.score = e.scores[i]));
+                this.current.players.forEach((p, i) => {
+                    p.score = e.scores?.[i] ?? p.score + (e.deltas?.[i] ?? e.delta?.[i] ?? 0);
+                });
+                // A draw can reveal some or all concealed hands. An empty entry is no disclosure.
+                if (e.type === 'ryukyoku' && Array.isArray(e.tehais)) {
+                    this.current.players.forEach((player, i) => {
+                        const hand = e.tehais[i];
+                        if (Array.isArray(hand) && hand.length > 0) player.hand = sortHand(hand);
+                    });
+                    if (!this._isReplaying) this.recomputeWaits();
                 }
                 break;
 
@@ -918,6 +936,7 @@ export class GameState {
             if (winningTile === undefined) return; // Can't compute without winning tile
 
             const player = this.current.players[actor];
+            if (player.hand.some(isHiddenTile)) return;
             const winTileId = mjaiToTileId(winningTile);
             if (winTileId === null) return;
 

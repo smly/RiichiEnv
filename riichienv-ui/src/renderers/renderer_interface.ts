@@ -1,4 +1,5 @@
 import type { I18n } from '../i18n/index';
+import type { HandTile } from '../live_input';
 import type { BoardState } from '../types';
 import type { DisplayOptions } from './board_presentation';
 
@@ -22,6 +23,9 @@ export interface IRenderer {
 
     /** Optional settings entry point for renderers that expose one. */
     onSettingsClick?: (() => void) | null;
+
+    /** Called for each closed tile of the viewpoint player's hand during rendering. */
+    onHandTile?: (element: HTMLElement, tile: HandTile) => void;
 
     /** Render the current board state. */
     render(state: BoardState, debugPanel?: HTMLElement, displayOptions?: Readonly<DisplayOptions>): void;

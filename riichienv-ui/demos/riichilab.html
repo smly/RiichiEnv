@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RiichiLab 牌譜再生 | RiichiEnv</title>
+<style>
+    :root { color-scheme: dark; background: #102426; color: #eff7f2; font: 15px/1.4 "Hiragino Sans", "Yu Gothic", sans-serif; }
+    body { margin: 0; }
+    main { height: 100dvh; max-width: 1280px; margin: auto; display: grid; grid-template-rows: auto minmax(260px,1fr) auto; }
+    header, footer { padding: 12px 16px; }
+    header, .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    h1 { font-size: 18px; margin: 0; }
+    form { display: flex; flex: 1 1 300px; gap: 6px; min-width: 0; }
+    #url {
+        flex: 1; min-width: 0; font: inherit; background: #092022; color: inherit;
+        border: 1px solid #52736c; border-radius: 6px; padding: 7px 10px;
+    }
+    #url::placeholder { color: #abc7be; }
+    #open { background: #ffda83; color: #102426; border-color: #ffda83; }
+    #board > p { max-width: 38em; padding: 16px; overflow-wrap: anywhere; }
+    .games { display: flex; gap: 3px; }
+    a { color: #abc7be; text-underline-offset: 3px; }
+    header select, header button, .bar select, .games a, .bar button, #retry {
+        font: inherit; font-weight: 600; color: inherit; background: #203e40; border: 1px solid #406262;
+        border-radius: 6px; padding: 7px 12px; cursor: pointer; text-decoration: none;
+    }
+    .games a[aria-current], #play { background: #ffda83; color: #102426; border-color: #ffda83; }
+    #play { min-width: 6em; }
+    #scene { color: #ffda83; background: transparent; }
+    .bar button:disabled { opacity: .45; cursor: default; }
+    :focus-visible { outline: 2px solid white; outline-offset: 2px; }
+    #board { min-width: 0; min-height: 0; display: grid; place-items: center; -webkit-user-select: none; user-select: none; }
+    #board > div { background: transparent !important; align-items: center !important; }
+    #board .player-info-box { white-space: nowrap; }
+    #transport { margin: 0; border: 0; padding: 0; min-width: 0; }
+    #seek { width: 100%; margin: 0 0 8px; accent-color: #ffda83; cursor: pointer; }
+    output { font-variant-numeric: tabular-nums; margin-right: auto; }
+    #source { margin-left: auto; font-size: 13px; }
+    @media (max-width: 1040px) {
+        form { order: 1; flex-basis: 100%; }
+        h1 { margin-right: auto; }
+    }
+    @media (max-width: 780px) {
+        header, footer { padding: 8px; }
+        header, .bar { gap: 5px; font-size: 13px; }
+        header select, .bar select, .games a, .bar button { padding: 8px; }
+        #seat { max-width: 42vw; }
+        #scene { order: 1; }
+        #round { order: 1; }
+        #source { order: 2; }
+        #play { min-width: 5.5em; }
+    }
+</style>
+<main>
+    <header>
+        <h1>RiichiLab 牌譜再生</h1>
+        <form method="get" aria-label="牌譜を開く">
+            <input id="url" name="url" type="url" required aria-label="RiichiLab の対局または牌譜 URL"
+                placeholder="https://riichi.dev/games/…" spellcheck="false" autocomplete="off">
+            <button id="open" type="submit">開く</button>
+        </form>
+        <nav class="games" aria-label="サンプル対局">
+            <a href="?players=4">四麻</a>
+            <a href="?players=3">三麻</a>
+        </nav>
+        <select id="seat" aria-label="視点"></select>
+        <select id="renderer" aria-label="表示"><option value="2d">2D</option><option value="3d">3D</option></select>
+        <select id="language" aria-label="盤面の言語"><option value="en">English</option><option value="ja">日本語</option></select>
+    </header>
+    <div id="board"><p role="status">牌譜を読み込んでいます…</p></div>
+    <footer>
+        <fieldset id="transport" aria-label="再生操作" disabled>
+            <input type="range" id="seek" aria-label="再生位置" value="0">
+            <div class="bar">
+                <button id="back" aria-label="1手順戻る" title="1手順戻る">◀</button>
+                <button id="play">再生</button>
+                <button id="next" aria-label="1手順進む" title="1手順進む">▶</button>
+                <select id="speed" aria-label="再生速度">
+                    <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+                    <option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
+                </select>
+                <output id="position" aria-live="off"></output>
+                <select id="round" aria-label="局を選ぶ"></select>
+                <button id="scene" hidden></button>
+                <a id="source" target="_blank" rel="noopener noreferrer" hidden>元の対局 ↗</a>
+            </div>
+        </fieldset>
+    </footer>
+</main>
+<script src="../dist/viewer.js"></script>
+<script type="module">
+    // Public, completed games. The browser fetches the original log directly from RiichiLab.
+    const games = {
+        4: {
+            id: 'a379d9f3-f007-4846-852f-5c6076b4ef9d',
+            names: ['Aurora', 'RLActor-225', 'test-gen699', 'Tensei'],
+            seat: 0, highlight: 524, caption: '東4局1本場・供託2本',
+        },
+        3: {
+            id: '29ec62e1-8b7f-46fa-ab2b-d696e35bfac0',
+            names: ['Teru3p-A', 'Teru3p-B', 'Epsilon-Prism u3-v413'],
+            seat: 1, highlight: 403, caption: '東3局1本場・抜き北2枚',
+        },
+    };
+    const params = new URLSearchParams(location.search);
+    const customUrl = params.get('url')?.trim();
+    const byId = id => document.getElementById(id);
+    const board = byId('board'), seat = byId('seat'), renderer = byId('renderer'), language = byId('language');
+    const play = byId('play'), seek = byId('seek'), speed = byId('speed'), round = byId('round');
+    const source = byId('source');
+    byId('url').value = customUrl ?? '';
+    const fetchOptions = { credentials: 'omit', referrerPolicy: 'no-referrer' };
+    class ReplayError extends Error {}
+
+    async function resolveGame() {
+        if (!customUrl) {
+            const players = params.get('players') === '3' ? 3 : 4;
+            const sample = { ...games[players], day: '2026/12/12' };
+            document.querySelector(`a[href="?players=${players}"]`).setAttribute('aria-current', 'page');
+            if (players === 4 && params.get('scene') === 'pinzu') {
+                sample.highlight = 317;
+                sample.caption = '東3局・筒子の河と副露';
+                renderer.value = '3d';
+            }
+            return sample;
+        }
+
+        const invalid = new ReplayError('RiichiLab の対局 URL または公開牌譜の .jsonl.gz URL を入力してください。');
+        if (!URL.canParse(customUrl)) throw invalid;
+        const url = new URL(customUrl);
+        if (url.username || url.password) throw invalid;
+        if (url.origin === 'https://logs.riichi.dev') {
+            const log = /^\/mjai-logs\/(\d{4}\/\d{2}\/\d{2})\/([\w-]{1,128})\.jsonl\.gz$/.exec(url.pathname);
+            if (!log) throw invalid;
+            return { id: log[2], day: log[1] };
+        }
+        const id = /^\/games\/([\w-]{1,128})\/?$/.exec(url.pathname)?.[1];
+        if (!['https://riichi.dev', 'https://www.riichi.dev'].includes(url.origin) || !id || id === 'live') throw invalid;
+
+        // RiichiLab permalinks encode a one-based step and a zero-based seat, e.g. ?82s2.
+        const position = /^\?(\d{1,6})?(?:s([0-3]))?(?:[&=]|$)/.exec(url.search);
+        const seat = Number(position?.[2] ?? 0);
+        const step = Number(position?.[1] ?? 0);
+        const sample = Object.values(games).find(game => game.id === id);
+        if (sample) return { id, day: '2026/12/12', names: sample.names, seat, step };
+        const response = await fetch(`https://api.riichi.dev/api/v1/games/${id}`, fetchOptions);
+        if (!response.ok) throw new ReplayError('終了済みの公開対局が見つかりません。URL を確認してください。');
+        const { data } = await response.json();
+        const day = data?.played_at?.slice(0, 10).replaceAll('-', '/'); // UTC, as stored by RiichiLab
+        if (data?.id !== id || !/^\d{4}\/\d{2}\/\d{2}$/.test(day)) throw invalid;
+        const names = [];
+        for (const player of data.players ?? []) names[player.seat] = player.bot_name ?? `Bot ${player.bot_id}`;
+        return { id, day, names, seat, step };
+    }
+
+    let game, count, events, viewer, step, timer;
+    const starts = [];
+    function setPlaying(playing) {
+        clearTimeout(timer);
+        timer = undefined;
+        if (!playing || step === events.length - 1) {
+            play.textContent = step === events.length - 1 ? '最初から' : '再生';
+            return;
+        }
+        play.textContent = '一時停止';
+        const delay = events[step].type === 'end_kyoku' ? 2500 : 650;
+        timer = setTimeout(() => {
+            show(step + 1);
+            setPlaying(true);
+        }, delay / Number(speed.value));
+    }
+    function show(index, reset = false) {
+        const start = starts.findLast(i => i <= index);
+        if (!reset && index === step + 1) {
+            viewer.pushEvent(events[index]);
+        } else {
+            // A deal includes all scores and hands. Seeking only needs the current round.
+            viewer.reset(events.slice(start, index + 1));
+        }
+        step = index;
+        round.value = start;
+        seek.value = step;
+        byId('position').textContent = `${step + 1} / ${events.length}`;
+        byId('back').disabled = step === starts[0];
+        byId('next').disabled = step === events.length - 1;
+    }
+    function mount() {
+        viewer?.destroy();
+        viewer = new window.RiichiEnvLiveViewer(board, {
+            renderer: renderer.value, playerCount: count, playerSeat: Number(seat.value),
+            players: game.names.map(name => ({ name })), language: language.value,
+            availableHeight: () => board.clientHeight,
+            display: { showResults: false, showWaits: false },
+        });
+        show(step, true);
+    }
+    function jump(index) {
+        show(index);
+        setPlaying(false);
+    }
+    async function load() {
+        game = await resolveGame();
+        const url = `https://logs.riichi.dev/mjai-logs/${game.day}/${game.id}.jsonl.gz`;
+        const response = await fetch(url, fetchOptions);
+        if (!response.ok) throw new ReplayError('公開牌譜を取得できませんでした。URL と公開状況を確認してください。');
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const text = bytes[0] === 0x1f && bytes[1] === 0x8b
+            ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+            : new TextDecoder().decode(bytes);
+        const log = text.trim().split(/\r?\n/).map(line => JSON.parse(line));
+        count = log.find(e => e.type === 'start_kyoku')?.tehais?.length;
+        if (![3, 4].includes(count) || log.at(-1)?.type !== 'end_game') {
+            throw new ReplayError('終了済みの三麻・四麻の牌譜を指定してください。');
+        }
+        // RiichiLab's viewer excludes the game envelope when numbering replay steps.
+        events = customUrl ? log.filter(e => e.type !== 'start_game' && e.type !== 'end_game') : log;
+        const names = log.find(e => e.type === 'start_game')?.names;
+        game.names = Array.from({ length: count }, (_, i) => game.names?.[i] || names?.[i] || `Player ${i + 1}`);
+        game.names.forEach((name, i) => seat.add(new Option(name + ' 視点', i)));
+        seat.value = game.seat < count ? game.seat : 0;
+        source.href = `https://riichi.dev/games/${game.id}`;
+        source.hidden = false;
+        if (game.caption) {
+            byId('scene').textContent = game.caption;
+            byId('scene').hidden = false;
+            byId('scene').onclick = () => jump(game.highlight);
+        }
+        for (const [i, event] of events.entries()) {
+            if (event.type !== 'start_kyoku') continue;
+            if (event.tehais.length !== count) throw new ReplayError('局ごとのプレイヤー数が一致しません。');
+            starts.push(i);
+            const wind = { E: '東', S: '南', W: '西', N: '北' }[event.bakaze];
+            round.add(new Option(`${wind}${event.kyoku}局 ${event.honba}本場`, i));
+        }
+        seek.min = starts[0];
+        seek.max = events.length - 1;
+        const highlight = !customUrl && params.has('scene');
+        step = highlight ? game.highlight : Math.min(Math.max(starts[0], (game.step || 1) - 1), events.length - 1);
+        mount();
+        byId('transport').disabled = false;
+        seat.onchange = renderer.onchange = mount;
+        language.onchange = () => viewer.setLanguage(language.value);
+        play.onclick = () => {
+            if (timer) return setPlaying(false);
+            if (step === events.length - 1) jump(starts[0]);
+            setPlaying(true);
+        };
+        speed.onchange = () => { if (timer) setPlaying(true); };
+        seek.oninput = () => jump(Number(seek.value));
+        round.onchange = () => jump(Number(round.value));
+        byId('back').onclick = () => jump(step - 1);
+        byId('next').onclick = () => jump(step + 1);
+        setPlaying(!highlight && !game.step);
+    }
+    load().catch(error => {
+        console.error(error);
+        const message = board.querySelector('p') ?? document.createElement('p');
+        message.setAttribute('role', 'alert');
+        message.textContent = error instanceof ReplayError ? error.message : '牌譜を読み込めませんでした。通信環境とビルドを確認してください。';
+        if (customUrl && !game && error instanceof TypeError && location.origin !== 'http://localhost:5173') {
+            message.textContent = '対局 URL の読み込みには localhost:5173 でデモを開くか、牌譜の .jsonl.gz URL を直接指定してください。';
+            const link = document.createElement('a');
+            link.href = 'http://localhost:5173/demos/riichilab.html?' + new URLSearchParams({ url: customUrl });
+            link.textContent = 'この対局を localhost:5173 で開く';
+            message.append(' ', link);
+        }
+        const retry = document.createElement('button');
+        retry.id = 'retry';
+        retry.textContent = '再試行';
+        retry.onclick = () => location.reload();
+        message.append(' ', retry);
+        board.replaceChildren(message);
+    });
+</script>
+</html>
