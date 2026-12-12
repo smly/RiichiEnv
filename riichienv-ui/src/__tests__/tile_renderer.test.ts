@@ -2,8 +2,8 @@ import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { TileRenderer } from '../renderers/tile_renderer';
 import {
-    RIVER_PINZU_UNLABELED_URL,
-    RIVER_PINZU_URL,
+    SMALL_PINZU_UNLABELED_URL,
+    SMALL_PINZU_URL,
     TILE_COLUMNS,
     TILE_POSITIONS,
     TILE_ROWS,
@@ -55,13 +55,13 @@ describe('tile atlas', () => {
     });
 
     it.each([
-        ['unlabeled', TILE_SPRITE_UNLABELED_URL, RIVER_PINZU_UNLABELED_URL],
-        ['labeled', TILE_SPRITE_URL, RIVER_PINZU_URL],
+        ['unlabeled', TILE_SPRITE_UNLABELED_URL, SMALL_PINZU_UNLABELED_URL],
+        ['labeled', TILE_SPRITE_URL, SMALL_PINZU_URL],
     ])('preserves the filtered %s pinzu row at half resolution', async (_, atlas, strip) => {
         const width = TILE_COLUMNS * 60;
         const height = 96;
         const pinzuRow = TILE_POSITIONS.get('1p')![1];
-        const source = await sprite(atlas).blur(1).png().toBuffer();
+        const source = await sprite(atlas).blur(1.2).png().toBuffer();
         const expected = await sharp(source)
             .resize(width)
             .extract({ left: 0, top: pinzuRow * height, width, height })
@@ -73,7 +73,7 @@ describe('tile atlas', () => {
         expect(actual.data.equals(expected)).toBe(true);
     });
 
-    it('marks only pinzu, including both red-five aliases, for the river sprite', () => {
+    it('marks only pinzu, including both red-five aliases, for the small sprite', () => {
         for (const id of TILE_POSITIONS.keys()) {
             expect(TileRenderer.getTileHtml(id).includes('tile-pinzu'), id).toBe(/^\dpr?$/.test(id));
         }

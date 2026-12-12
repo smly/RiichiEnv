@@ -125,6 +125,7 @@ export class HandRenderer {
         actor: number,
     ) {
         const mGroup = document.createElement('div');
+        mGroup.className = 'meld-tiles';
         Object.assign(mGroup.style, {
             display: 'flex',
             alignItems: 'flex-end',

@@ -52,6 +52,25 @@ afterEach(() => {
 });
 
 describe.each(['2d', '3d'] as const)('live %s board', (renderer) => {
+    it('uses the small pinzu sprite for rivers, melds and indicators while keeping the hand full size', () => {
+        const viewer = mount({ renderer, playerSeat: 2 });
+        const hand = ['5pr', '5p', '8p', '9p', ...mine.slice(0, 9)];
+        viewer.pushEvents([
+            { ...deal, dora_marker: '7p', tehais: [[], [], hand, []] },
+            { type: 'dahai', actor: 1, pai: '5p' },
+            { type: 'pon', actor: 2, target: 1, pai: '5p', consumed: ['5pr', '5p'] },
+            { type: 'dahai', actor: 2, pai: '8p' },
+        ]);
+        viewer.updateImmediate();
+        const pinzu = [...viewer.container.querySelectorAll('.tile-pinzu .tile-sprite')];
+        expect(pinzu).toHaveLength(6);
+        const small = pinzu.filter((tile) => getComputedStyle(tile).backgroundSize === '1000% 100%');
+        expect(small).toHaveLength(5);
+        expect(small.filter((tile) => tile.closest('.meld-tiles, .opp-melds-inner'))).toHaveLength(3);
+        expect(small.some((tile) => tile.closest('.dora-tiles'))).toBe(true);
+        expect(small.some((tile) => tile.closest('.river-container, .river-3d'))).toBe(true);
+    });
+
     it('locks the player seat and masks before storing events, including the debug view', () => {
         const viewer = mount({ renderer, playerSeat: 2, sidebar: true, players: [{ name: 'Host' }] });
         viewer.pushEvents(history);

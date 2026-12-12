@@ -96,6 +96,12 @@
     source.href = `https://riichi.dev/games/${game.id}`;
     game.names.forEach((name, i) => seat.add(new Option(name + ' 視点', i)));
     seat.value = game.seat;
+    // The last discard of East 2 shows pinzu in all three small tile groups.
+    if (count === 4 && params.get('scene') === 'pinzu') {
+        game.highlight = 350;
+        game.caption = '東2局・筒子の副露とドラ表示牌';
+        renderer.value = '3d';
+    }
     byId('scene').textContent = game.caption;
 
     let events, viewer, step, timer;

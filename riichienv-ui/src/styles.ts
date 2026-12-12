@@ -2,8 +2,8 @@ import { COLORS } from './constants';
 import { PANEL_CSS } from './styles_panels';
 import { ROUND_SELECTOR_CSS } from './styles_round_selector';
 import {
-    RIVER_PINZU_UNLABELED_URL,
-    RIVER_PINZU_URL,
+    SMALL_PINZU_UNLABELED_URL,
+    SMALL_PINZU_URL,
     TILE_COLUMNS,
     TILE_ROWS,
     TILE_SPRITE_UNLABELED_URL,
@@ -59,11 +59,11 @@ export const VIEWER_CSS = `
     }
     [data-tile-labels="show"] {
         --riichienv-tile-sprite: url("${TILE_SPRITE_URL}");
-        --riichienv-river-pinzu: url("${RIVER_PINZU_URL}");
+        --riichienv-small-pinzu: url("${SMALL_PINZU_URL}");
     }
     [data-tile-labels="hide"] {
         --riichienv-tile-sprite: initial;
-        --riichienv-river-pinzu: initial;
+        --riichienv-small-pinzu: initial;
     }
     .tile-sprite {
         width: 100%;
@@ -73,8 +73,8 @@ export const VIEWER_CSS = `
         background-size: ${TILE_COLUMNS * 100}% ${TILE_ROWS * 100}%;
         background-repeat: no-repeat;
     }
-    :is(.river-container, .river-3d) .tile-pinzu .tile-sprite {
-        background-image: var(--riichienv-river-pinzu, url("${RIVER_PINZU_UNLABELED_URL}"));
+    :is(.river-container, .river-3d, .meld-tiles, .opp-melds-inner, .dora-tiles, .re-result-dora) .tile-pinzu .tile-sprite {
+        background-image: var(--riichienv-small-pinzu, url("${SMALL_PINZU_UNLABELED_URL}"));
         /* A single row fills the height, so the atlas Y percentage has no effect. */
         background-size: ${TILE_COLUMNS * 100}% 100%;
     }

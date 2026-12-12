@@ -249,6 +249,7 @@ export class CenterRenderer {
 
         // Row 3: Dora Tiles
         const row3 = document.createElement('div');
+        row3.className = 'dora-tiles';
         Object.assign(row3.style, {
             display: 'flex',
             gap: '2px',

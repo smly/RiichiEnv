@@ -8,7 +8,7 @@ export class TileRenderer {
         const [column, row] = TILE_POSITIONS.get(tileStr === '?' ? 'back' : tileStr) || TILE_POSITIONS.get('blank')!;
         const x = (column / (TILE_COLUMNS - 1)) * 100;
         const y = (row / (TILE_ROWS - 1)) * 100;
-        // The same cached tile can use a different sprite inside a river.
+        // The same cached tile can use a different sprite when rendered at small sizes.
         // Keep tile-layer/tile-bg so the CSS 3D box and meld shadows stay intact.
         const tileClass = tileStr === 'back' || tileStr === '?' ? ' tile-back' : row === PINZU_ROW ? ' tile-pinzu' : '';
         return `<div class="tile-layer${tileClass}"><div class="tile-bg"><div class="tile-sprite" style="background-position:${x}% ${y}%"></div></div></div>`;
