@@ -8,6 +8,7 @@
     main { max-width: 1280px; margin: auto; }
     header { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px; }
     header strong { margin-right: auto; }
+    header a { color: #ffda83; text-underline-offset: 3px; }
     header button, select, .choices button {
         font: inherit; padding: 7px 12px; background: #163c36; color: inherit;
         border: 1px solid #63867f; border-radius: 6px; cursor: pointer;
@@ -20,6 +21,8 @@
 <main>
     <header>
         <strong>一人視点の対局デモ</strong>
+        <a href="riichilab.html?players=4">四麻の牌譜</a>
+        <a href="riichilab.html?players=3">三麻の牌譜</a>
         <select id="mode" aria-label="モード">
             <option value="play">対局</option>
             <option value="watch">観戦</option>

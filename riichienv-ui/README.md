@@ -107,8 +107,11 @@ new RiichiEnvViewer('container-id', events);
 
 Use one `LiveViewer` per board. The host owns the connection, event order, legal
 actions and AI. The viewer applies confirmed MJAI events, renders the current
-position and reports the selected action index. [The live demo](demos/live.html)
-uses a scripted feed for both play and spectating. Open it after building.
+position and reports the selected action index. After building, open the
+[short interactive example](demos/live.html) or watch a full RiichiLab match
+with [four players](demos/riichilab.html?players=4) or
+[three players](demos/riichilab.html?players=3). See the
+[demo controls and game sources](demos/README.md#riichilab-replays).
 
 #### Watch a single seat
 

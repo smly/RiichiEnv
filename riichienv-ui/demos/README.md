@@ -1,5 +1,25 @@
 # Demos
 
+## RiichiLab replays
+
+Run `npm run build` in `riichienv-ui` and open [riichilab.html](riichilab.html)
+in a browser. The demo fetches a completed MJAI game directly from RiichiLab
+and feeds events to `LiveViewer` one at a time. Playback uses a simulated pace.
+The browser receives the full public log and the viewer masks the other hands.
+
+| Match | Start playback | Open paused at a highlight |
+| --- | --- | --- |
+| [Four players, 14 rounds](https://riichi.dev/games/eb3d983a-fc9b-4cc0-9368-76c941d0c153) | [From the start](riichilab.html?players=4) | [South 2, two riichi sticks](riichilab.html?players=4&scene) |
+| [Three players, 11 rounds](https://riichi.dev/games/c809be3b-709f-430f-9730-414e3223196b) | [From the start](riichilab.html?players=3) | [East 3, two extracted north tiles](riichilab.html?players=3&scene) |
+
+Switch the seat, language or renderer without losing your position. Selecting
+a round, stepping or dragging the timeline pauses playback. The highlighted
+scene button jumps to the same position as the paused links above.
+
+These December 12, 2026 UTC games require an internet connection. The logs
+are not bundled. See [RiichiLab's log policy](https://github.com/smly/RiichiEnv/discussions/286).
+For the offline call and discard example, open [live.html](live.html).
+
 ## GameViewer
 
 `GameViewer` renders an interactive 3D replay viewer for Jupyter Notebooks. It takes MJAI-format event logs and displays the game state with metadata such as tenpai waits and winning hand details.

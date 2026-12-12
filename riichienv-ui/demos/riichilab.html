@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RiichiLab 牌譜再生 | RiichiEnv</title>
+<style>
+    :root { color-scheme: dark; background: #102426; color: #eff7f2; font: 15px/1.4 "Hiragino Sans", "Yu Gothic", sans-serif; }
+    body { margin: 0; }
+    main { height: 100dvh; max-width: 1280px; margin: auto; display: grid; grid-template-rows: auto minmax(260px,1fr) auto; }
+    header, footer { padding: 12px 16px; }
+    header, .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    h1 { font-size: 18px; margin: 0 auto 0 0; }
+    .games { display: flex; gap: 3px; }
+    a { color: #abc7be; text-underline-offset: 3px; }
+    header select, .bar select, .games a, .bar button, #retry {
+        font: inherit; font-weight: 600; color: inherit; background: #203e40; border: 1px solid #406262;
+        border-radius: 6px; padding: 7px 12px; cursor: pointer; text-decoration: none;
+    }
+    .games a[aria-current], #play { background: #ffda83; color: #102426; border-color: #ffda83; }
+    #play { min-width: 6em; }
+    #scene { color: #ffda83; background: transparent; }
+    .bar button:disabled { opacity: .45; cursor: default; }
+    :focus-visible { outline: 2px solid white; outline-offset: 2px; }
+    #board { min-width: 0; min-height: 0; display: grid; place-items: center; }
+    #board > div { background: transparent !important; align-items: center !important; }
+    #board .player-info-box { white-space: nowrap; }
+    #transport { margin: 0; border: 0; padding: 0; min-width: 0; }
+    #seek { width: 100%; margin: 0 0 8px; accent-color: #ffda83; cursor: pointer; }
+    output { font-variant-numeric: tabular-nums; margin-right: auto; }
+    #source { margin-left: auto; font-size: 13px; }
+    @media (max-width: 780px) {
+        header, footer { padding: 8px; }
+        header, .bar { gap: 5px; font-size: 13px; }
+        header select, .bar select, .games a, .bar button { padding: 8px; }
+        #seat { max-width: 45vw; }
+        #scene { order: 1; }
+        #round { order: 1; }
+        #source { order: 2; }
+        #play { min-width: 5.5em; }
+    }
+</style>
+<main>
+    <header>
+        <h1>RiichiLab 牌譜再生</h1>
+        <nav class="games" aria-label="対局">
+            <a href="?players=4">四麻</a>
+            <a href="?players=3">三麻</a>
+        </nav>
+        <select id="seat" aria-label="視点"></select>
+        <select id="renderer" aria-label="表示"><option value="2d">2D</option><option value="3d">3D</option></select>
+        <select id="language" aria-label="盤面の言語"><option value="en">English</option><option value="ja">日本語</option></select>
+    </header>
+    <div id="board"><p role="status">牌譜を読み込んでいます…</p></div>
+    <footer>
+        <fieldset id="transport" aria-label="再生操作" disabled>
+            <input type="range" id="seek" aria-label="再生位置" value="0">
+            <div class="bar">
+                <button id="back" aria-label="1手順戻る" title="1手順戻る">◀</button>
+                <button id="play">再生</button>
+                <button id="next" aria-label="1手順進む" title="1手順進む">▶</button>
+                <select id="speed" aria-label="再生速度">
+                    <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+                    <option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
+                </select>
+                <output id="position" aria-live="off"></output>
+                <select id="round" aria-label="局を選ぶ"></select>
+                <button id="scene"></button>
+                <a id="source" target="_blank" rel="noopener noreferrer">元の対局 ↗</a>
+            </div>
+        </fieldset>
+    </footer>
+</main>
+<script src="../dist/viewer.js"></script>
+<script type="module">
+    // Public, completed games. The browser fetches the original log directly from RiichiLab.
+    const games = {
+        4: {
+            id: 'eb3d983a-fc9b-4cc0-9368-76c941d0c153',
+            names: ['太田竜', 'Dr.Atozuke_3', 'Teru4p-A', 'test-gen699'],
+            seat: 0, highlight: 1317, caption: '南2局・供託2本',
+        },
+        3: {
+            id: 'c809be3b-709f-430f-9730-414e3223196b',
+            names: ['tk-B26', 'cygnus', 'Teru3p-A'],
+            seat: 1, highlight: 259, caption: '東3局・抜き北2枚',
+        },
+    };
+    const params = new URLSearchParams(location.search);
+    const count = params.get('players') === '3' ? 3 : 4;
+    const game = games[count];
+    const byId = id => document.getElementById(id);
+    const board = byId('board'), seat = byId('seat'), renderer = byId('renderer'), language = byId('language');
+    const play = byId('play'), seek = byId('seek'), speed = byId('speed'), round = byId('round');
+    const source = byId('source');
+    document.querySelector(`a[href="?players=${count}"]`).setAttribute('aria-current', 'page');
+    source.href = `https://riichi.dev/games/${game.id}`;
+    game.names.forEach((name, i) => seat.add(new Option(name + ' 視点', i)));
+    seat.value = game.seat;
+    byId('scene').textContent = game.caption;
+
+    let events, viewer, step, timer;
+    const starts = [];
+    function setPlaying(playing) {
+        clearTimeout(timer);
+        timer = undefined;
+        if (!playing || step === events.length - 1) {
+            play.textContent = step === events.length - 1 ? '最初から' : '再生';
+            return;
+        }
+        play.textContent = '一時停止';
+        const delay = events[step].type === 'end_kyoku' ? 2500 : 650;
+        timer = setTimeout(() => {
+            show(step + 1);
+            setPlaying(true);
+        }, delay / Number(speed.value));
+    }
+    function show(index, reset = false) {
+        const start = starts.findLast(i => i <= index);
+        if (!reset && index === step + 1) {
+            viewer.pushEvent(events[index]);
+        } else {
+            // A deal includes all scores and hands. Seeking only needs the current round.
+            viewer.reset(events.slice(start, index + 1));
+        }
+        step = index;
+        round.value = start;
+        seek.value = step;
+        byId('position').textContent = `${step + 1} / ${events.length}`;
+        byId('back').disabled = step === starts[0];
+        byId('next').disabled = step === events.length - 1;
+    }
+    function mount() {
+        viewer?.destroy();
+        viewer = new window.RiichiEnvLiveViewer(board, {
+            renderer: renderer.value, playerCount: count, playerSeat: Number(seat.value),
+            players: game.names.map(name => ({ name })), language: language.value,
+            availableHeight: () => board.clientHeight,
+            display: { showResults: false, showWaits: false },
+        });
+        show(step, true);
+    }
+    function jump(index) {
+        show(index);
+        setPlaying(false);
+    }
+    async function load() {
+        const url = `https://logs.riichi.dev/mjai-logs/2026/12/12/${game.id}.jsonl.gz`;
+        const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+        if (!response.ok) throw new Error(response.statusText);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const text = bytes[0] === 0x1f && bytes[1] === 0x8b
+            ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+            : new TextDecoder().decode(bytes);
+        events = text.trim().split(/\r?\n/).map(line => JSON.parse(line));
+        for (const [i, event] of events.entries()) {
+            if (event.type !== 'start_kyoku') continue;
+            if (event.tehais.length !== count) throw new Error('Seat count mismatch');
+            starts.push(i);
+            const wind = { E: '東', S: '南', W: '西', N: '北' }[event.bakaze];
+            round.add(new Option(`${wind}${event.kyoku}局 ${event.honba}本場`, i));
+        }
+        if (!starts.length || events.at(-1).type !== 'end_game') throw new Error('Incomplete game');
+        seek.min = starts[0];
+        seek.max = events.length - 1;
+        step = params.has('scene') ? game.highlight : starts[0];
+        mount();
+        byId('transport').disabled = false;
+        seat.onchange = renderer.onchange = mount;
+        language.onchange = () => viewer.setLanguage(language.value);
+        play.onclick = () => {
+            if (timer) return setPlaying(false);
+            if (step === events.length - 1) jump(starts[0]);
+            setPlaying(true);
+        };
+        speed.onchange = () => { if (timer) setPlaying(true); };
+        seek.oninput = () => jump(Number(seek.value));
+        round.onchange = () => jump(Number(round.value));
+        byId('back').onclick = () => jump(step - 1);
+        byId('next').onclick = () => jump(step + 1);
+        byId('scene').onclick = () => jump(game.highlight);
+        setPlaying(!params.has('scene'));
+    }
+    load().catch(error => {
+        console.error(error);
+        const message = board.querySelector('p') ?? document.createElement('p');
+        message.textContent = '牌譜を読み込めませんでした。通信環境とビルドを確認してください。';
+        const retry = document.createElement('button');
+        retry.id = 'retry';
+        retry.textContent = '再試行';
+        retry.onclick = () => location.reload();
+        message.append(' ', retry);
+        board.replaceChildren(message);
+    });
+</script>
+</html>
