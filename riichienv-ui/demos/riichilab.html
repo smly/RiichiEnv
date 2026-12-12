@@ -92,14 +92,14 @@
     // Public, completed games. The browser fetches the original log directly from RiichiLab.
     const games = {
         4: {
-            id: 'eb3d983a-fc9b-4cc0-9368-76c941d0c153',
-            names: ['太田竜', 'Dr.Atozuke_3', 'Teru4p-A', 'test-gen699'],
-            seat: 0, highlight: 1317, caption: '南2局・供託2本',
+            id: 'a379d9f3-f007-4846-852f-5c6076b4ef9d',
+            names: ['Aurora', 'RLActor-225', 'test-gen699', 'Tensei'],
+            seat: 0, highlight: 524, caption: '東4局1本場・供託2本',
         },
         3: {
-            id: 'c809be3b-709f-430f-9730-414e3223196b',
-            names: ['tk-B26', 'cygnus', 'Teru3p-A'],
-            seat: 1, highlight: 259, caption: '東3局・抜き北2枚',
+            id: '29ec62e1-8b7f-46fa-ab2b-d696e35bfac0',
+            names: ['Teru3p-A', 'Teru3p-B', 'Epsilon-Prism u3-v413'],
+            seat: 1, highlight: 403, caption: '東3局1本場・抜き北2枚',
         },
     };
     const params = new URLSearchParams(location.search);
@@ -118,8 +118,8 @@
             const sample = { ...games[players], day: '2026/12/12' };
             document.querySelector(`a[href="?players=${players}"]`).setAttribute('aria-current', 'page');
             if (players === 4 && params.get('scene') === 'pinzu') {
-                sample.highlight = 350;
-                sample.caption = '東2局・筒子の副露とドラ表示牌';
+                sample.highlight = 317;
+                sample.caption = '東3局・筒子の河と副露';
                 renderer.value = '3d';
             }
             return sample;

@@ -14,8 +14,8 @@ RiichiLab game URL and click **開く**. Use the hostname `localhost` and port
 `5173` so the RiichiLab API allows the browser to look up the UTC log date
 and seat names. The demo detects the player count from the first deal.
 
-- A game URL such as `https://riichi.dev/games/eb3d983a-fc9b-4cc0-9368-76c941d0c153` starts playback.
-- A [permalink with a step and seat](riichilab.html?url=https%3A%2F%2Friichi.dev%2Fgames%2Feb3d983a-fc9b-4cc0-9368-76c941d0c153%3F350s2)
+- A game URL such as `https://riichi.dev/games/a379d9f3-f007-4846-852f-5c6076b4ef9d` starts playback.
+- A [permalink with a step and seat](riichilab.html?url=https%3A%2F%2Friichi.dev%2Fgames%2Fa379d9f3-f007-4846-852f-5c6076b4ef9d%3F317s2)
   opens paused at that position. The demo accepts the encoded URL through
   `?url=`. RiichiLab counts steps from 1 and seats from 0.
 - A direct `https://logs.riichi.dev/mjai-logs/YYYY/MM/DD/<id>.jsonl.gz` URL
@@ -27,8 +27,8 @@ a simulated pace. The viewer masks the other hands.
 
 | Match | Start playback | Open paused at a highlight |
 | --- | --- | --- |
-| [Four players, 14 rounds](https://riichi.dev/games/eb3d983a-fc9b-4cc0-9368-76c941d0c153) | [From the start](riichilab.html?players=4) | [South 2, two riichi sticks](riichilab.html?players=4&scene) |
-| [Three players, 11 rounds](https://riichi.dev/games/c809be3b-709f-430f-9730-414e3223196b) | [From the start](riichilab.html?players=3) | [East 3, two extracted north tiles](riichilab.html?players=3&scene) |
+| [Four players, 8 rounds](https://riichi.dev/games/a379d9f3-f007-4846-852f-5c6076b4ef9d) | [From the start](riichilab.html?players=4) | [East 4, one honba, two riichi sticks](riichilab.html?players=4&scene) |
+| [Three players, 7 rounds](https://riichi.dev/games/29ec62e1-8b7f-46fa-ab2b-d696e35bfac0) | [From the start](riichilab.html?players=3) | [East 3, one honba, two extracted north tiles](riichilab.html?players=3&scene) |
 
 Switch the seat, language or renderer without losing your position. Selecting
 a round, stepping or dragging the timeline pauses playback. The highlighted
